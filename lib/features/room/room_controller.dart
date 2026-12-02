@@ -1,4 +1,5 @@
 import '../../core/room_conversation.dart';
+import '../../core/room_dialogue.dart';
 import '../../core/room_protocol.dart';
 
 import 'dart:async';
@@ -949,6 +950,15 @@ class RoomController extends ChangeNotifier {
               ? '请阅读这些文件。'
               : '请看这张图片。'
         : text;
+    final history = visibleTurns
+        .where((turn) => turn.id != replacement?.id)
+        .toList();
+    var refusal = opener
+        ? ''
+        : RoomDialogue.refusalFor(
+            requestText,
+            previousReply: history.isEmpty ? '' : history.last.assistant,
+          );
     final image = replacement == null ? attachment : null;
     final inputFiles = replacement == null
         ? List<Map<String, dynamic>>.of(files)
@@ -979,7 +989,7 @@ class RoomController extends ChangeNotifier {
       }
       await voice.stop();
       if (generation != _generation || _disposed) return;
-      if (chat is LlmClient) {
+      if (refusal.isEmpty && chat is LlmClient) {
         final llm = chat as LlmClient;
         llm.files = inputFiles;
         llm.onDeepseekUpdate = _streamChanged;
@@ -1041,14 +1051,20 @@ class RoomController extends ChangeNotifier {
         llm.referenceContext = context.text;
       }
       if (generation != _generation || _disposed) return;
-      await for (final delta in chat.reply(
-        settings,
-        List.of(visibleTurns.where((v) => v.id != replacement?.id)),
-        requestText,
-      )) {
+      final replies = refusal.isEmpty
+          ? chat.reply(settings, history, requestText)
+          : Stream.value(refusal);
+      try {
+        await for (final delta in replies) {
+          if (generation != _generation || _disposed) return;
+          _partialBuffer.write(delta);
+          _partialSnapshot = null;
+          _streamChanged();
+        }
+      } on RoomProviderRefusal {
         if (generation != _generation || _disposed) return;
-        _partialBuffer.write(delta);
-        _partialSnapshot = null;
+        refusal = RoomDialogue.providerRefusal(requestText);
+        partial = refusal;
         _streamChanged();
       }
       if (generation != _generation || _disposed) return;
@@ -1067,9 +1083,12 @@ class RoomController extends ChangeNotifier {
             'expectedAssistantMessage': replacement.assistant,
             'userMessage': opener ? '' : requestText,
             'assistantMessage': cleaned,
-            if (chat is LlmClient && (chat as LlmClient).lastDeepseek != null)
+            if (refusal.isEmpty &&
+                chat is LlmClient &&
+                (chat as LlmClient).lastDeepseek != null)
               'deepseek': {'assistant': (chat as LlmClient).lastDeepseek},
             'memoryEnabled':
+                refusal.isEmpty &&
                 !workspace.usesLocalMemory &&
                 settings.flag('memoryEnabled', true),
             if (workspace.usesLocalMemory) 'memorySource': 'local',
@@ -1081,7 +1100,10 @@ class RoomController extends ChangeNotifier {
         user: opener ? '' : requestText,
         assistant: cleaned,
         image: savedImage,
-        deepseek: chat is LlmClient && (chat as LlmClient).lastDeepseek != null
+        deepseek:
+            refusal.isEmpty &&
+                chat is LlmClient &&
+                (chat as LlmClient).lastDeepseek != null
             ? {
                 'user': Deepseek.metadata({
                   'provider': 'deepseek',
@@ -1091,7 +1113,7 @@ class RoomController extends ChangeNotifier {
                 'assistant': (chat as LlmClient).lastDeepseek,
               }
             : null,
-        memoryEnabled: settings.flag('memoryEnabled', true),
+        memoryEnabled: refusal.isEmpty && settings.flag('memoryEnabled', true),
         memorySource: workspace.usesLocalMemory ? 'local' : 'cloud',
         localMemoryKey: workspace.usesLocalMemory
             ? workspace.localMemoryKey

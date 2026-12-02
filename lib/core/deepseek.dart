@@ -323,7 +323,7 @@ class DeepseekReply {
     if (choice['finish_reason'] == 'content_filter') {
       reasoning = '';
       metadata = null;
-      throw const ApiFailure('这次内容未通过模型安全检查，请换个说法再试');
+      throw const RoomProviderRefusal();
     }
     final text = delta['content'] is String ? delta['content'] as String : '';
     _text.write(text);

@@ -5,6 +5,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tsukuyomi_space_app/core/room_dialogue.dart';
 
 void main() {
+  final refusalCases = jsonDecode(
+    File('test/fixtures/room-refusals.json').readAsStringSync(),
+  ) as List;
+  for (final row in refusalCases) {
+    test('Room boundary: ${row[1]}', () {
+      final reply = RoomDialogue.refusalFor(row[1] as String);
+      if (row[0] == '') {
+        expect(reply, isEmpty);
+      } else {
+        final rules = (RoomDialogue.policy['refusal']['rules'] as List)
+            .cast<Map>();
+        final replies =
+            rules.firstWhere((rule) => rule['category'] == row[0])['reply']
+                as Map;
+        expect(replies.values, contains(reply));
+        expect(
+          RoomDialogue.refusalFor('继续', previousReply: reply),
+          replies['zh'],
+        );
+        expect(
+          RoomDialogue.refusalFor('聊聊你的音乐', previousReply: reply),
+          isEmpty,
+        );
+      }
+    });
+  }
   final suite = jsonDecode(
     File('test/fixtures/room_dialogue_web.json').readAsStringSync(),
   ) as Map;
