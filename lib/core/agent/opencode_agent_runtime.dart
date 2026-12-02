@@ -238,6 +238,9 @@ class OpenCodeAgentRuntime implements AgentRuntime {
       'TMPDIR': _private!.path,
       'TMP': _private!.path,
       'TEMP': _private!.path,
+      // Our provider is bundled and external OpenCode plugins are disabled.
+      // A cold config directory must not wait on npm registry resolution.
+      'npm_config_offline': 'true',
       'OPENCODE_CONFIG_CONTENT': jsonEncode(config),
       'OPENCODE_SERVER_PASSWORD': _password,
       'OPENCODE_DISABLE_PROJECT_CONFIG': 'true',
