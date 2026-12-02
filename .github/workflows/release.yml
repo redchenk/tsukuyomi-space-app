@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref_name }}
+  group: alternate-apple-build-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 env:
   FLUTTER_VERSION: '3.47.5'
@@ -295,6 +295,9 @@ jobs:
       ref: ${{ needs.metadata.outputs.ref }}
     secrets: inherit
   publish:
+    concurrency:
+      group: release-${{ inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     if: needs.metadata.outputs.publish == 'true'
     needs: [metadata, build, native-smoke]
     runs-on: ubuntu-22.04
