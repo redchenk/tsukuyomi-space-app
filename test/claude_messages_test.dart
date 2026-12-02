@@ -171,11 +171,8 @@ void main() {
     final request = requests.single, body = jsonDecode(request.body) as Map;
     expect(request.url.toString(), claudeUrl);
     expect(request.headers['anthropic-workspace-id'], 'wrkspc_team');
-    expect(
-      request.headers['anthropic-beta'],
-      'server-side-fallback-2026-07-01',
-    );
-    expect(body['fallbacks'], 'default');
+    expect(request.headers.containsKey('anthropic-beta'), isFalse);
+    expect(body.containsKey('fallbacks'), isFalse);
     expect(body['max_tokens'], greaterThanOrEqualTo(16000));
     expect(body.containsKey('temperature'), isFalse);
     expect(body.containsKey('top_p'), isFalse);

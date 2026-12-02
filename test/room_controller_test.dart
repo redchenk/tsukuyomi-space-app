@@ -22,6 +22,38 @@ void main() {
   });
   tearDown(() => c.dispose());
   test(
+    'refusal bypasses the provider, persists in history and allows a new topic',
+    () async {
+      await c.initialize();
+      chat.controlled = true;
+      await c.send('你支持哪个政党？');
+      expect(chat.stream, isNull);
+      expect(c.turns.single.assistant, contains('不作表态'));
+      expect(c.turns.single.memoryEnabled, isFalse);
+      await c.send('继续');
+      expect(chat.stream, isNull);
+      chat.controlled = false;
+      await c.send('什么是代议制？');
+      expect(c.turns.length, 3);
+      expect(c.turns.last.assistant, isNot(c.turns.first.assistant));
+    },
+  );
+  test(
+    'provider safety stop replaces the partial with a completed refusal',
+    () async {
+      await c.initialize();
+      chat.controlled = true;
+      final task = c.send('a question');
+      await Future<void>.delayed(Duration.zero);
+      chat.stream!.add('unconfirmed fragment');
+      chat.stream!.addError(const RoomProviderRefusal());
+      await chat.stream!.close();
+      await task;
+      expect(c.turns.single.assistant, 'I can’t help with that request.');
+      expect(c.interruptedReply, isEmpty);
+    },
+  );
+  test(
     'many stream fragments preserve text and coalesce UI notifications',
     () async {
       chat.controlled = true;

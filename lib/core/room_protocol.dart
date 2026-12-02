@@ -52,6 +52,7 @@ Map<String, dynamic> roomMessagesOptions(
   String model, {
   int? maxTokens,
   num? temperature = 1,
+  bool respectRefusal = false,
 }) {
   final claude = claudeApi(endpoint);
   return {
@@ -60,7 +61,8 @@ Map<String, dynamic> roomMessagesOptions(
           ? claudeMinOutputTokens
           : maxTokens,
     if (!claude && temperature != null) 'temperature': temperature,
-    if (_claudeFallback(endpoint, model)) 'fallbacks': 'default',
+    if (!respectRefusal && _claudeFallback(endpoint, model))
+      'fallbacks': 'default',
   };
 }
 
@@ -77,18 +79,23 @@ Map<String, String> roomMessagesHeaders(
   String apiKey,
   String model, {
   String workspaceId = '',
+  bool respectRefusal = false,
 }) {
   final workspace = claudeApi(endpoint) ? claudeWorkspaceId(workspaceId) : '';
   return {
     if (apiKey.isNotEmpty) 'x-api-key': apiKey,
     'anthropic-version': '2023-06-01',
     if (workspace.isNotEmpty) 'anthropic-workspace-id': workspace,
-    if (_claudeFallback(endpoint, model))
+    if (!respectRefusal && _claudeFallback(endpoint, model))
       'anthropic-beta': 'server-side-fallback-2026-07-01',
   };
 }
 
-Map<String, String> roomChatHeaders(RoomSettings s, Uri uri) => {
+Map<String, String> roomChatHeaders(
+  RoomSettings s,
+  Uri uri, {
+  bool respectRefusal = false,
+}) => {
   'Content-Type': 'application/json',
   'Accept': 'text/event-stream',
   if (roomProtocol(uri) == 'anthropic')
@@ -97,6 +104,7 @@ Map<String, String> roomChatHeaders(RoomSettings s, Uri uri) => {
       s.apiKey,
       s.model,
       workspaceId: s.option('anthropicWorkspaceId'),
+      respectRefusal: respectRefusal,
     )
   else if (s.apiKey.isNotEmpty)
     'Authorization': 'Bearer ${s.apiKey}',
@@ -111,6 +119,7 @@ Map<String, dynamic> roomChatBody(
   List<Map<String, dynamic>> history,
   String text, {
   Map<String, dynamic>? image,
+  bool respectRefusal = false,
   bool stream = true,
   bool jsonObject = false,
 }) {
@@ -123,6 +132,7 @@ Map<String, dynamic> roomChatBody(
       history,
       text,
       image: image,
+      respectRefusal: respectRefusal,
       stream: stream && !runtime.unsupported('streaming'),
       jsonObject: jsonObject,
     ),
@@ -135,6 +145,7 @@ Map<String, dynamic> _roomChatBody(
   List<Map<String, dynamic>> history,
   String text, {
   Map<String, dynamic>? image,
+  required bool respectRefusal,
   bool stream = true,
   bool jsonObject = false,
 }) {
@@ -187,7 +198,7 @@ Map<String, dynamic> _roomChatBody(
       'model': s.model,
       'system': system,
       'max_tokens': 16384,
-      ...roomMessagesOptions(endpoint, s.model),
+      ...roomMessagesOptions(endpoint, s.model, respectRefusal: respectRefusal),
       'stream': stream,
       'messages': [
         ...history,
@@ -257,6 +268,7 @@ String payloadText(dynamic p) {
 }
 
 void validateCompletion(Map p) {
+  checkModelRefusal(p);
   if (p['error'] != null || p['success'] == false || p['type'] == 'error') {
     throw const ApiFailure('模型服务返回错误，请检查配置');
   }
@@ -270,7 +282,6 @@ void validateCompletion(Map p) {
         (v) => [
           'length',
           'max_tokens',
-          'content_filter',
           'tool_calls',
           'function_call',
           'tool_use',
@@ -279,10 +290,6 @@ void validateCompletion(Map p) {
       ['response.failed', 'response.incomplete'].contains(p['type']) ||
       ['failed', 'incomplete'].contains(p['status'])) {
     throw const ModelIncompleteFailure('模型回复未完整结束，请重试');
-  }
-  // Claude reports policy declines as a normal stop; partial text is not a reply.
-  if (reasons.contains('refusal')) {
-    throw const ApiFailure('模型拒绝了本次请求，回复未保存，请换个说法再试');
   }
 }
 

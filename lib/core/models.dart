@@ -270,6 +270,10 @@ class ModelIncompleteFailure extends ApiFailure {
   const ModelIncompleteFailure(super.message);
 }
 
+class RoomProviderRefusal extends ApiFailure {
+  const RoomProviderRefusal() : super('模型拒绝了本次请求');
+}
+
 class ApiFailure implements Exception {
   const ApiFailure(this.message, {this.status});
   final String message;

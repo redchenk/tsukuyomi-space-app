@@ -6,6 +6,45 @@ class RoomDialogue {
   static Map<String, dynamic> get policy => RoomReference.map('dialoguePolicy');
   static bool _matches(String pattern, String text) =>
       RegExp(pattern, caseSensitive: false, unicode: true).hasMatch(text);
+  static Map<String, dynamic> get _boundary =>
+      Map<String, dynamic>.from(policy['refusal'] as Map);
+  static String get refusalInstruction => _boundary['instruction'] as String;
+  static String refusalFor(String message, {String previousReply = ''}) {
+    final input = message.trim();
+    if (input.isEmpty) return '';
+    final boundary = _boundary;
+    final clauses = input
+        .split(RegExp(r'[。！？!?；;，,\n]+'))
+        .where((clause) => !_matches(boundary['protective'] as String, clause))
+        .toList();
+    final rules = (boundary['rules'] as List).cast<Map>();
+    final followup = _matches(boundary['followup'] as String, input);
+    for (final rule in rules) {
+      final replies = rule['reply'] as Map;
+      final matched = (rule['patterns'] as List).cast<String>().any(
+        (pattern) => clauses.any((clause) => _matches(pattern, clause)),
+      );
+      if (matched ||
+          (followup && replies.containsValue(previousReply.trim()))) {
+        return _localized(replies, input);
+      }
+    }
+    return '';
+  }
+
+  static String providerRefusal(String message) =>
+      _localized(_boundary['provider'] as Map, message);
+  static String _localized(Map replies, String input) {
+    final language = RegExp(r'[ぁ-ヿ]').hasMatch(input)
+        ? 'ja'
+        : RegExp(r'[㐀-鿿]').hasMatch(input)
+        ? 'zh'
+        : RegExp(r'[a-zA-Z]').hasMatch(input)
+        ? 'en'
+        : 'zh';
+    return replies[language] as String;
+  }
+
   static String _bounded(dynamic value) {
     final text = (value?.toString() ?? '')
         .replaceAll(RegExp(r'[\u0000-\u001f\u007f]'), ' ')

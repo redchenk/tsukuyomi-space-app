@@ -43,7 +43,43 @@ String modelText(dynamic value) {
       .join();
 }
 
+void checkModelRefusal(Map p) {
+  final reasons = [
+    for (final choice in p['choices'] as List? ?? []) choice['finish_reason'],
+    p['stop_reason'],
+    p['done_reason'],
+    if (p['delta'] is Map) p['delta']['stop_reason'],
+  ];
+  // Claude reports policy declines as a normal stop; partial text is not a reply.
+  if ((p['incomplete_details'] ??
+              (p['response'] is Map
+                  ? p['response']['incomplete_details']
+                  : null))?['reason'] ==
+          'content_filter' ||
+      p['code'] == 'LLM_REFUSED' ||
+      reasons.contains('refusal') ||
+      reasons.contains('content_filter') ||
+      ['response.refusal.delta', 'response.refusal.done'].contains(p['type']) ||
+      (p['choices'] as List? ?? []).whereType<Map>().any(
+        (c) => [c['message'], c['delta']].whereType<Map>().any(
+          (part) =>
+              part['refusal'] is String &&
+              (part['refusal'] as String).isNotEmpty,
+        ),
+      ) ||
+      (p['output'] as List? ?? []).whereType<Map>().any(
+        (item) =>
+            item['content'] is List &&
+            (item['content'] as List).whereType<Map>().any(
+              (part) => part['type'] == 'refusal',
+            ),
+      )) {
+    throw const RoomProviderRefusal();
+  }
+}
+
 void modelStatus(Map data) {
+  checkModelRefusal(data);
   final reasons = [
     for (final choice in data['choices'] as List? ?? [])
       choice['finish_reason'],
@@ -51,17 +87,10 @@ void modelStatus(Map data) {
     data['done_reason'],
     if (data['delta'] is Map) data['delta']['stop_reason'],
   ];
-  if (reasons.any(
-        (v) => ['length', 'max_tokens', 'content_filter'].contains(v),
-      ) ||
+  if (reasons.any((v) => ['length', 'max_tokens'].contains(v)) ||
       ['response.incomplete', 'response.failed'].contains(data['type']) ||
       ['incomplete', 'failed'].contains(data['status'])) {
     throw const ModelIncompleteFailure('模型回复未完整结束，请重试');
-  }
-  // Claude reports policy declines as a normal stop; partial text is not a
-  // reply. Not an incomplete reply either: the same wording is declined again.
-  if (reasons.contains('refusal')) {
-    throw const ApiFailure('模型拒绝了本次请求，回复未保存，请换个说法再试');
   }
   if (data['error'] != null ||
       data['type'] == 'error' ||
