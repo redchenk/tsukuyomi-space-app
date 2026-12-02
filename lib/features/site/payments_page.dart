@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/official_api.dart';
@@ -59,16 +58,6 @@ class _PaymentsPageState extends State<PaymentsPage>
       _usage = {},
       _statement = {};
   Map<String, dynamic>? _current;
-  String get _channel => mobilePaymentPlatform
-      ? (_catalog['appCheckout'] == true &&
-                defaultTargetPlatform == TargetPlatform.android
-            ? 'app'
-            : 'mobile')
-      : 'web';
-  bool get _mobileReady =>
-      !mobilePaymentPlatform ||
-      _channel == 'app' ||
-      _catalog['mobileCheckout'] == true;
   final _requestKeys = <String, String>{};
   final _month = TextEditingController(
     text: DateTime.now().toUtc().toIso8601String().substring(0, 7),
@@ -276,39 +265,17 @@ class _PaymentsPageState extends State<PaymentsPage>
 
   Future<void> _pay(Map<String, dynamic> order, int epoch) async {
     if (!valid(epoch)) return;
-    final channel = order['channel'] == 'app'
-        ? 'app'
-        : mobilePaymentPlatform
-        ? 'mobile'
-        : 'web';
-    if (channel == 'app' && defaultTargetPlatform != TargetPlatform.android) {
-      throw const ApiFailure('此订单请在 Android 应用中继续付款');
-    }
-    if ((channel == 'app' &&
-            (_catalog['appCheckout'] != true || !mobilePaymentPlatform)) ||
-        (channel == 'mobile' && _catalog['mobileCheckout'] != true)) {
-      throw const ApiFailure('此订单的手机支付渠道尚未开放，请联系管理员');
-    }
     final result = await payments.request(
       'POST',
       '/orders/${order['id']}/checkout',
-      {'channel': channel},
+      // A legacy WAP order shares web credentials. Request the web cashier
+      // even when the site's WAP product is disabled.
+      order['channel'] == 'mobile' ? {'channel': 'web'} : null,
     );
     if (!valid(epoch)) return;
     setState(() => _current = order);
     final launcher = widget.launcher ?? AlipayCheckoutLauncher();
-    if (channel == 'app') {
-      Object? sdkError;
-      try {
-        await launcher.payApp(result, order);
-      } catch (e) {
-        sdkError = e;
-      }
-      if (valid(epoch)) await _refreshCurrent(epoch);
-      if (sdkError != null && _current?['status'] != 'paid') throw sdkError;
-    } else {
-      await launcher.launch('${result['url']}', mobile: mobilePaymentPlatform);
-    }
+    await launcher.launch('${result['url']}');
     if (valid(epoch)) {
       _polls = 0;
       _schedule();
@@ -317,13 +284,11 @@ class _PaymentsPageState extends State<PaymentsPage>
 
   Future<void> _purchase(Map<String, dynamic> product) =>
       _run('${product['id']}', (epoch) async {
-        if (!_mobileReady) throw const ApiFailure('手机支付尚未开放，请联系管理员开通 App 支付');
         final id = '${product['id']}';
         final key = _requestKeys.putIfAbsent(id, newTurnId);
         final order = await payments.request('POST', '/orders', {
           'productId': id,
           'requestKey': key,
-          'channel': _channel,
         });
         if (!valid(epoch)) return;
         _requestKeys.remove(id);
@@ -480,7 +445,11 @@ class _PaymentsPageState extends State<PaymentsPage>
                 Text('已充值 ¥${_current!['walletCreditAmount']} 到网站余额。'),
               if (_current!['status'] == 'pending')
                 const Text('付款后会自动核对结果。返回应用后若未更新，请手动核对。'),
-              if (_catalog['enabled'] == true &&
+              if (_current!['channel'] == 'app' &&
+                  _current!['status'] == 'pending')
+                const Text('这是旧版 App 支付订单，请先核对支付结果。确认未付款后，可重新选择商品使用网页收银台。'),
+              if (_current!['channel'] != 'app' &&
+                  _catalog['enabled'] == true &&
                   _current!['status'] == 'pending' &&
                   _current!['expired'] != true)
                 _button(
@@ -491,10 +460,6 @@ class _PaymentsPageState extends State<PaymentsPage>
             ]),
           _section('充值与服务', [
             if (_catalog['enabled'] != true) const Text('在线收款暂未开放，已有订单仍可查看。'),
-            if (mobilePaymentPlatform &&
-                _catalog['enabled'] == true &&
-                !_mobileReady)
-              const Text('手机支付尚未开放，请联系管理员开通 App 支付。'),
             for (final product in rows(_catalog['products']))
               Card(
                 child: Padding(
@@ -519,7 +484,7 @@ class _PaymentsPageState extends State<PaymentsPage>
                       _button(
                         '使用支付宝支付',
                         () => _purchase(product),
-                        enabled: _catalog['enabled'] == true && _mobileReady,
+                        enabled: _catalog['enabled'] == true,
                       ),
                     ],
                   ),

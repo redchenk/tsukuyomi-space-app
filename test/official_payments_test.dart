@@ -34,27 +34,6 @@ const official = RoomSettings(
   apiKey: 'must-never-be-relayed',
 );
 
-Map<String, dynamic> appCheckout({
-  String amount = '1.23',
-  String id = 'TSorder',
-}) => {
-  'type': 'app',
-  'appId': '2099000000000002',
-  'environment': 'sandbox',
-  'orderString': Uri(
-    queryParameters: {
-      'app_id': '2099000000000002',
-      'method': 'alipay.trade.app.pay',
-      'sign_type': 'RSA2',
-      'sign': 'fixture',
-      'biz_content': jsonEncode({
-        'out_trade_no': id,
-        'total_amount': amount,
-        'product_code': 'QUICK_MSECURITY_PAY',
-      }),
-    },
-  ).query,
-};
 void main() {
   test('money stays exact beyond JS integer precision and preserves all nine decimal places', () {
     expect(moneyAtoms('9007199254740993999'), '9007199254.740993999');
@@ -414,62 +393,34 @@ void main() {
       }
     }
   });
-  test('native checkout encodes a signed WAP URL once and falls back only when Alipay is unavailable', () async {
-    final opened = <Uri>[];
-    final url = Uri.https('openapi.alipay.com', '/gateway.do', {
-      'method': 'alipay.trade.wap.pay',
-      'sign': 'a+b/=%',
-      'subject': '月读 + 空间',
-    }).toString();
-    await AlipayCheckoutLauncher(
-      open: (uri) async {
-        opened.add(uri);
-        return uri.scheme == 'https';
-      },
-    ).launch(url, mobile: true);
-    expect(opened.length, 2);
-    expect(opened.first.queryParameters['url'], url);
-    expect(opened.first.query.contains('+'), false);
-    expect(opened.last.toString(), url);
-    for (final bad in [
-      'https://evil.test/gateway.do?method=alipay.trade.wap.pay',
-      'alipays://evil',
-      'https://openapi.alipay.com:444/gateway.do?method=alipay.trade.wap.pay',
-    ]) {
-      expect(() => checkoutDestination(bad), throwsA(isA<ApiFailure>()));
-    }
-  });
-  test('App SDK receives only the matching signed order; a 9000 callback cannot credit a wallet', () async {
-    final sdkCalls = <String>[];
-    final launcher = AlipayCheckoutLauncher(
-      appPay: (order, sandbox) async {
-        expect(sandbox, true);
-        sdkCalls.add(order);
-        return {'resultStatus': '9000', 'result': 'untrusted'};
-      },
-    );
-    await launcher.payApp(appCheckout(), {'id': 'TSorder', 'amount': '1.23'});
-    expect(sdkCalls.length, 1);
-    await expectLater(
-      launcher.payApp(appCheckout(amount: '0.01'), {
-        'id': 'TSorder',
-        'amount': '1.23',
-      }),
-      throwsA(isA<ApiFailure>()),
-    );
-    expect(sdkCalls.length, 1);
-    final duplicate = appCheckout();
-    duplicate['orderString'] += '&app_id=2099000000000003';
-    await expectLater(
-      launcher.payApp(duplicate, {'id': 'TSorder', 'amount': '1.23'}),
-      throwsA(isA<ApiFailure>()),
-    );
-    final cancelled = AlipayCheckoutLauncher(
-      appPay: (order, sandbox) async => {'resultStatus': '6001'},
-    );
-    await expectLater(
-      cancelled.payApp(appCheckout(), {'id': 'TSorder', 'amount': '1.23'}),
-      throwsA(isA<ApiFailure>()),
-    );
-  });
+  test(
+    'opens the signed HTTPS cashier unchanged in an external handler',
+    () async {
+      final opened = <Uri>[];
+      final launcher = AlipayCheckoutLauncher(
+        open: (uri) async {
+          opened.add(uri);
+          return true;
+        },
+      );
+      for (final method in ['alipay.trade.page.pay', 'alipay.trade.wap.pay']) {
+        final url = Uri.https('openapi.alipay.com', '/gateway.do', {
+          'method': method,
+          'sign': 'a+b/=%',
+          'subject': '月读 + 空间',
+        }).toString();
+        await launcher.launch(url);
+        expect(opened.last.toString(), url);
+      }
+      for (final bad in [
+        'https://evil.test/gateway.do?method=alipay.trade.page.pay',
+        'alipays://evil',
+        'https://openapi.alipay.com:444/gateway.do?method=alipay.trade.wap.pay',
+        'https://openapi.alipay.com/gateway.do?method=alipay.trade.app.pay',
+      ]) {
+        await expectLater(launcher.launch(bad), throwsA(isA<ApiFailure>()));
+      }
+      expect(opened, hasLength(2));
+    },
+  );
 }
