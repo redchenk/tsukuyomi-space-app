@@ -13,6 +13,8 @@ class PaymentFixtureSite extends FakeSite
   final adminWrites = <Map<String, dynamic>>[];
   final calls = <String>[];
   final keys = <String>[];
+  final checkoutBodies = <Map<String, dynamic>?>[];
+  Map<String, dynamic>? purchaseBody;
   Map<String, dynamic>? order;
   Completer<Map<String, dynamic>>? aliceDashboard;
   Map<String, dynamic> get wallet => {
@@ -63,6 +65,7 @@ class PaymentFixtureSite extends FakeSite
       };
     }
     if (path == '/api/payments/orders' && method == 'POST') {
+      purchaseBody = body;
       keys.add('${body!['requestKey']}');
       order = {
         'id': 'TS${List.filled(32, 'a').join()}',
@@ -70,7 +73,7 @@ class PaymentFixtureSite extends FakeSite
         'amount': '1.00',
         'status': 'pending',
         'expired': false,
-        'channel': body['channel'],
+        'channel': body['channel'] ?? 'web',
         'createdAt': 1792540800000,
         'walletCredited': false,
         'walletCreditAmount': '1.00',
@@ -78,11 +81,9 @@ class PaymentFixtureSite extends FakeSite
       data = order;
     }
     if (path.endsWith('/checkout')) {
+      checkoutBodies.add(body);
       data = {
-        'type': 'app',
-        'appId': '2099000000000002',
-        'environment': 'sandbox',
-        'orderString': 'fixture',
+        'url': 'https://openapi.alipay.com/gateway.do?method=alipay.trade.page.pay&sign=fixture',
       };
     }
     if (path.endsWith('/refresh')) {

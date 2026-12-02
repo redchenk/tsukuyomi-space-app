@@ -43,7 +43,6 @@ def inspect_bundle(path, apk=None):
                 raise ValueError(f'{name} coverage {100 - value}% is below 25%')
         mapping = archive.read(MAPPING).decode()
         for name in ('com.tencent.tauth.Tencent', 'com.tencent.tauth.IUiListener',
-                     'com.alipay.sdk.app.PayTask', 'com.alipay.sdk.app.AuthTask',
                      'space.tsukuyomi.live2d.Live2DGpu'):
             if f'{name} -> {name}:' not in mapping:
                 raise ValueError(f'Required SDK/JNI class not preserved: {name}')

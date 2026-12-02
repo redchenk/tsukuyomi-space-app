@@ -45,10 +45,7 @@ Future<void> main() async {
                 controller: controller,
                 onGo: (path) =>
                     Navigator.pushNamed(context, Uri.parse(path).path),
-                launcher: AlipayCheckoutLauncher(
-                  open: (_) async => false,
-                  appPay: (_, sandbox) async => {'resultStatus': '6001'},
-                ),
+                launcher: AlipayCheckoutLauncher(open: (_) async => false),
               ),
       ),
     ),

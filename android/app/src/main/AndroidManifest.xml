@@ -73,11 +73,6 @@
         </intent>
         <package android:name="com.tencent.mobileqq"/>
         <intent>
-            <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="alipays"/>
-        </intent>
-        <package android:name="com.eg.android.AlipayGphone"/>
-        <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>

@@ -11,17 +11,6 @@ import 'package:tsukuyomi_space_app/features/site/payments_page.dart';
 import 'support/fakes.dart';
 import 'support/payment_site.dart';
 
-class FixtureLauncher extends AlipayCheckoutLauncher {
-  int calls = 0;
-  @override
-  Future<void> payApp(
-    Map<String, dynamic> checkout,
-    Map<String, dynamic> order,
-  ) async {
-    calls++;
-  }
-}
-
 Future<RoomController> mount(
   WidgetTester tester,
   PaymentFixtureSite site, {
@@ -107,22 +96,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-    'SDK callback cannot mark paid; a resumed app queries server proof and refreshes wallet',
+    'web checkout creates one order and reconciles the wallet on resume',
     (tester) async {
-      final site = PaymentFixtureSite(), launcher = FixtureLauncher();
+      final site = PaymentFixtureSite();
+      final opened = <Uri>[];
+      final launcher = AlipayCheckoutLauncher(
+        open: (uri) async {
+          opened.add(uri);
+          return true;
+        },
+      );
       await mount(tester, site, launcher: launcher);
       final buy = find.text('使用支付宝支付');
       await tester.ensureVisible(buy);
       await tester.tap(buy);
       await tester.pumpAndSettle();
-      expect(launcher.calls, 1);
+      expect(opened.single.queryParameters['method'], 'alipay.trade.page.pay');
+      expect(site.purchaseBody, {
+        'productId': 'topup',
+        'requestKey': site.keys.single,
+      });
+      expect(site.checkoutBodies, [null]);
       expect(site.keys.length, 1);
       expect(site.order!['status'], 'pending');
       expect(site.walletCredited, false);
-      expect(
-        site.calls,
-        contains('POST /api/payments/orders/${site.order!['id']}/refresh'),
-      );
       site.paidProof = true;
       for (final state in [
         AppLifecycleState.inactive,
@@ -135,6 +132,10 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
       await tester.pumpAndSettle();
+      expect(
+        site.calls,
+        contains('POST /api/payments/orders/${site.order!['id']}/refresh'),
+      );
       expect(site.order!['status'], 'paid');
       expect(site.walletCredited, true);
       expect(find.text('¥2.00'), findsOneWidget);
@@ -142,6 +143,45 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  for (final channel in ['app', 'mobile']) {
+    testWidgets('pending legacy $channel order keeps its original identity', (
+      tester,
+    ) async {
+      final site = PaymentFixtureSite()
+        ..order = {
+          'id': 'TSold',
+          'title': '旧订单',
+          'amount': '1.00',
+          'status': 'pending',
+          'channel': channel,
+        };
+      await mount(
+        tester,
+        site,
+        launcher: AlipayCheckoutLauncher(open: (_) async => true),
+      );
+      final review = find.text('查看并核对');
+      await tester.ensureVisible(review);
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      expect(site.calls, contains('POST /api/payments/orders/TSold/refresh'));
+      final pay = find.text('前往支付宝付款');
+      if (channel == 'app') {
+        expect(pay, findsNothing);
+        expect(find.textContaining('旧版 App 支付订单'), findsOneWidget);
+        expect(site.checkoutBodies, isEmpty);
+      } else {
+        await tester.ensureVisible(pay);
+        await tester.tap(pay);
+        await tester.pumpAndSettle();
+        expect(site.checkoutBodies, [
+          {'channel': 'web'},
+        ]);
+      }
+      expect(site.keys, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   testWidgets('late Alice responses are hidden after switching to Bob', (
     tester,
   ) async {

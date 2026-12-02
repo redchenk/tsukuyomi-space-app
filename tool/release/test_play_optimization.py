@@ -26,7 +26,6 @@ class PlayOptimizationTest(unittest.TestCase):
             archive.writestr(R8_METADATA, json.dumps(self.metadata))
             archive.writestr('base/dex/classes.dex', b'fixture dex')
             names = ('com.tencent.tauth.Tencent', 'com.tencent.tauth.IUiListener',
-                     'com.alipay.sdk.app.PayTask', 'com.alipay.sdk.app.AuthTask',
                      'space.tsukuyomi.live2d.Live2DGpu')
             archive.writestr(MAPPING, '\n'.join(f'{n} -> {n}:' for n in names))
         return path
