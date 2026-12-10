@@ -243,6 +243,14 @@ class _VisualSite extends FakeSite implements SiteDataService {
           'last_checked_at': '2026-09-30T08:00:00Z',
         },
       ],
+      '/api/assets/gallery-likes' => [
+        for (final id in (uri.queryParameters['ids'] ?? '').split(','))
+          {
+            'id': id,
+            'like_count': id == '7' ? 1 : 0,
+            'viewer_liked': id == '7',
+          },
+      ],
       '/api/assets/gallery' || '/api/assets/gallery/public' => {
         'assets': uri.queryParameters['limit'] == '1'
             ? [assets[uri.queryParameters['random'] == '1' ? 1 : 0]]
