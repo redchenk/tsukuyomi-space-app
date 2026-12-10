@@ -9,4 +9,6 @@ cat > "$gradle_config_dir/gradle.properties" <<'PROPERTIES'
 org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m -XX:+HeapDumpOnOutOfMemoryError
 org.gradle.workers.max=2
 kotlin.daemon.jvmargs=-Xmx512m
+# Flutter's ABI-specific debug jars contain only native libraries.
+android.jetifier.ignorelist=/io[.]flutter/(x86_64|arm64_v8a|armeabi_v7a)_debug/
 PROPERTIES
