@@ -669,7 +669,13 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       if (data['reason'] == 'too_soon') throw const FormatException('too_soon');
       if (data['viewCount'] is num && _payload['data'] is Map) {
         setState(
-          () => (_payload['data'] as Map)['view_count'] = data['viewCount'],
+          () => _payload = {
+            ..._payload,
+            'data': {
+              ...mapOf(_payload['data']),
+              'view_count': data['viewCount'],
+            },
+          },
         );
       }
     } catch (_) {

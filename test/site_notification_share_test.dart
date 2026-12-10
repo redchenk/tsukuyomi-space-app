@@ -111,11 +111,9 @@ void main() {
         }
         if (method == 'POST' && path.endsWith('/open')) {
           opens++;
-          expect(body?['token'], 'receipt');
         }
         if (method == 'POST' && path.endsWith('/read')) {
           reads++;
-          expect(body?['token'], 'receipt');
           return {
             'success': true,
             'data': reads == 1 ? {'reason': 'too_soon'} : {'viewCount': 3},
@@ -138,6 +136,16 @@ void main() {
       expect(reads, 2);
       await tester.pump(const Duration(seconds: 10));
       expect((opens, reads), (1, 2));
+      expect(
+        site.calls
+            .where(
+              (call) =>
+                  call.method == 'POST' &&
+                  (call.path.endsWith('/open') || call.path.endsWith('/read')),
+            )
+            .map((call) => call.body?['token']),
+        ['receipt', 'receipt', 'receipt'],
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

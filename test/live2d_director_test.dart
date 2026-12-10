@@ -378,6 +378,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        if (width == 320) {
+          final toggle = find.text('演出控制');
+          await tester.ensureVisible(toggle);
+          expect(find.byKey(const Key('live2d-json')), findsNothing);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+        }
         expect(find.byKey(const Key('live2d-json')), findsOneWidget);
       }
       await tester.ensureVisible(find.byKey(const Key('live2d-json')));
