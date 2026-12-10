@@ -523,7 +523,14 @@ class _Live2DPageState extends State<Live2DPage> with WidgetsBindingObserver {
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [_stage(), _controls()],
+                children: [
+                  _stage(),
+                  ExpansionTile(
+                    title: const SiteText('演出控制'),
+                    maintainState: true,
+                    children: [_controls()],
+                  ),
+                ],
               ),
       ),
     ),

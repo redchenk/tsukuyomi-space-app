@@ -66,13 +66,19 @@ class VoiceFixture {
         'maxCharacters': 1000,
         'retentionHours': 24,
         'language': 'ja',
+        'models': ['s3-pro-free', 's2.1-pro'],
       });
     }
     expect(request.headers['cookie'], site.cookie);
     expect(request.headers['x-tts-account'], site.userId);
     if (request.method == 'POST') {
       final body = Map<String, dynamic>.from(jsonDecode(request.body) as Map);
-      expect(body.keys.toSet(), {'text', 'requestKey'});
+      expect(body.keys.toSet(), {
+        'text',
+        'requestKey',
+        if (body['engine'] == 'fish-audio') 'engine',
+        if (body['fishModel'] != null) 'fishModel',
+      });
       expect(body['requestKey'], matches(RegExp(r'^[A-Za-z0-9_-]{16,100}$')));
       posts.add(body);
       return onPost == null ? json(job, 202) : onPost!(request);
@@ -106,6 +112,22 @@ Matcher failure(String text, [int? status]) => isA<ApiFailure>()
     .having((e) => e.status, 'status', status);
 
 void main() {
+  test(
+    'legacy official Fish selection reuses the production model job',
+    () async {
+      final fixture = VoiceFixture(), tts = fixture.client();
+      RoomSettings voice(String model) => settings.copyWith(
+        options: {
+          ...settings.options,
+          'officialEngine': 'fish-audio',
+          'officialFishModel': model,
+        },
+      );
+      await tts.synthesize(voice('s2.1-pro-free'), officialTtsPreview);
+      await tts.synthesize(voice('s2.1-pro'), officialTtsPreview);
+      expect(fixture.posts.single['fishModel'], 's2.1-pro');
+    },
+  );
   test('official channel uses the fixed same-site job contract, not supplier keys or prices', () async {
     final fixture = VoiceFixture();
     final tts = TtsClient(clientFactory: () => MockClient(fixture.handle))

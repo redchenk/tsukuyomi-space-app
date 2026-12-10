@@ -136,6 +136,36 @@ void main() {
   });
 
   testWidgets(
+    'public preview leaves the active Room untouched until continued',
+    (tester) async {
+      final c = RoomController(
+        storage: MemoryStorage(),
+        site: _ShareSite(),
+        chat: FakeChat(),
+        voice: SilentVoice(),
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      String? next;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SharedRoomPage(
+            controller: c,
+            shareKey: 'public-1',
+            onGo: (path) => next = path,
+            loadNative: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(c.sharedConversation, isNull);
+      expect(find.text('公开回答'), findsOneWidget);
+      await tester.tap(find.text('在房间继续对话'));
+      expect(next, '/room/shared/public-1?continue=1');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
     'shared deep link waits for initialization and restores after account switch',
     (tester) async {
       final storage = _LoadingStorage(), site = _ShareSite();
@@ -151,6 +181,7 @@ void main() {
           home: SharedRoomPage(
             controller: c,
             shareKey: 'public-1',
+            continueInRoom: true,
             onGo: (_) {},
             loadNative: false,
           ),

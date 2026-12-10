@@ -105,6 +105,75 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
   String category = '', sort = 'latest';
   bool lastAuthenticated = false;
   int galleryColumns = 4;
+  // Tiles and the open viewer share the confirmed count and pending operation.
+  final _likes = ValueNotifier(
+    <String, ({bool liked, int count, bool busy})>{},
+  );
+  void _applyLike(String id, bool liked, int count, {bool busy = false}) {
+    _likes.value = {
+      ..._likes.value,
+      id: (liked: liked, count: count, busy: busy),
+    };
+  }
+
+  Future<void> toggleLike(Map<String, dynamic> asset) async {
+    if (!authed) {
+      await showSiteLogin(context, c);
+      return;
+    }
+    final id = textOf(asset, 'id'), current = service.scope;
+    final previous = _likes.value[id];
+    if (id.isEmpty || previous?.busy == true) return;
+    final liked =
+        previous?.liked ??
+        (asset['viewer_liked'] == true || asset['viewer_liked'] == 1);
+    final count =
+        previous?.count ?? int.tryParse('${asset['like_count']}') ?? 0;
+    _applyLike(id, liked, count, busy: true);
+    try {
+      final response = await service.request(
+        liked ? 'DELETE' : 'POST',
+        '/api/assets/gallery/${Uri.encodeComponent(id)}/like',
+      );
+      if (!mounted || current != service.scope) return;
+      final result = mapOf(response['data']);
+      if (result['viewer_liked'] is! bool || result['like_count'] is! num) {
+        throw const ApiFailure('未能确认点赞状态');
+      }
+      _applyLike(
+        id,
+        result['viewer_liked'] == true,
+        (result['like_count'] as num).toInt(),
+      );
+    } catch (e) {
+      if (!mounted || current != service.scope) return;
+      _applyLike(id, liked, count);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Widget galleryLikeButton(
+    Map<String, dynamic> asset,
+  ) => ValueListenableBuilder(
+    valueListenable: _likes,
+    builder: (context, values, _) {
+      final value = values[textOf(asset, 'id')];
+      final liked =
+          value?.liked ??
+          (asset['viewer_liked'] == true || asset['viewer_liked'] == 1);
+      return Semantics(
+        toggled: liked,
+        child: TextButton.icon(
+          onPressed: value?.busy == true ? null : () => toggleLike(asset),
+          icon: SiteLikeIcon(liked, size: 17),
+          label: Text(
+            '${siteTranslate(context, liked ? '已赞' : '点赞')} ${value?.count ?? asset['like_count'] ?? 0}',
+          ),
+        ),
+      );
+    },
+  );
+
   Route<void>? viewerRoute;
   String error = '',
       notice = '',
@@ -142,6 +211,7 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
     if (owner != service.scope || lastAuthenticated != authed) {
       owner = service.scope;
       lastAuthenticated = authed;
+      _likes.value = {};
       requestId++;
       randomRequest++;
       if (viewerRoute?.isActive == true) {
@@ -178,6 +248,7 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
     upload?.cancel();
     c.removeListener(accountChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _likes.dispose();
     search.dispose();
     super.dispose();
   }
@@ -218,6 +289,7 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
       };
       final path =
           '${widget.gallery ? '/api/assets/gallery' : '/api/assets'}?${Uri(queryParameters: params).query}';
+      final initialLikes = _likes.value;
       final doc = await service.repository.read(path, private: private);
       if (!mounted || current != service.scope || ticket != requestId) return;
       final data = mapOf(doc.data),
@@ -234,6 +306,32 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
       });
       if (widget.gallery) {
         unawaited(hydrateLevels(assets, ticket: ticket));
+        if (authed && !manage && !doc.cached && assets.isNotEmpty) {
+          final ids = assets.map((a) => textOf(a, 'id')).join(',');
+          try {
+            final states = await service.request(
+              'GET',
+              '/api/assets/gallery-likes?ids=${Uri.encodeQueryComponent(ids)}',
+            );
+            if (!mounted || current != service.scope || ticket != requestId) {
+              return;
+            }
+            for (final state in rowsOf(states['data'])) {
+              final id = textOf(state, 'id');
+              if (_likes.value[id] != initialLikes[id] ||
+                  _likes.value[id]?.busy == true) {
+                continue;
+              }
+              _applyLike(
+                id,
+                state['viewer_liked'] == true,
+                (state['like_count'] as num?)?.toInt() ?? 0,
+              );
+            }
+          } catch (_) {
+            /* The public gallery remains readable offline. */
+          }
+        }
       }
       if (!widget.gallery) {
         await loadPending();
@@ -496,6 +594,7 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
         site: c.settings.siteUrl,
         cookie: c.site.cookie,
         manage: manage,
+        likeButton: galleryLikeButton,
         level: (asset) => userLevels.level(asset['owner_id']),
         onProfile: (asset) {
           Navigator.of(context).pop();
@@ -1355,6 +1454,11 @@ class _AssetLibraryPageState extends State<AssetLibraryPage>
                       ),
                     ],
                   ),
+                  if (!manage)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: galleryLikeButton(asset),
+                    ),
                   if (manage) ...[
                     const Divider(height: 24),
                     Wrap(

@@ -65,6 +65,28 @@ void main() {
         'Moon.txt',
       );
       expect(
+        galleryImageTitle({
+          'metadata': {
+            'title': '图库图片',
+            'fileName': 'IMG_12345.jpg',
+            'alt': '月夜',
+          },
+        }),
+        '月夜',
+      );
+      expect(
+        galleryImageUrls({
+          'preview_url': 'https://cdn.example/p',
+          'access_url': 'https://cdn.example/orig',
+          'fallback_url': '/api/assets/content/1',
+        }, 'https://site.example'),
+        [
+          'https://cdn.example/p',
+          'https://site.example/api/assets/content/1',
+          'https://cdn.example/orig',
+        ],
+      );
+      expect(
         galleryTags({
           'metadata': {
             'tags': ['Moon', 9, null, 'Night'],

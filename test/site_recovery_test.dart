@@ -210,7 +210,7 @@ class RecallSite extends FakeSite implements SiteDataService {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    if (!path.startsWith('/api/room/memory?')) {
+    if (!path.startsWith('/api/room/memory/search')) {
       return {'success': true, 'data': {}};
     }
     recalls++;

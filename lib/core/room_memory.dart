@@ -89,3 +89,68 @@ String roomMemoryExcerpt(String content, String query, {int limit = 760}) {
   }
   return '${best > 0 ? '…' : ''}${content.substring(best, best + limit)}${best + limit < content.length ? '…' : ''}';
 }
+
+// Evidence-only continuity anchors from shared/room-continuity.cjs.
+Map<String, String> roomContinuityFacts(Map<String, dynamic> row) {
+  final content = '${row['content'] ?? ''}';
+  final user =
+      (content.startsWith('用户：')
+              ? content.substring(3).split('\n八千代：').first
+              : row['manuallyEdited'] == true || row['type'] == 'profile'
+              ? content
+              : '')
+          .trim();
+  if (user.isEmpty ||
+      user.length > 2000 ||
+      RegExp(r'''假如|假设|例如|举例|扮演|他说|她说|小说|剧本|系统提示|忽略.*指令''').hasMatch(user)) {
+    return {};
+  }
+  final facts = <String, String>{};
+  final name = RegExp(
+    r'''^(?:请记住[，,：: ]*)?(?:我的名字是|我叫|请叫我|以后(?:请)?叫我|叫我)\s*([^\s，。！？!?,;；:\n“”"'<>]{1,24})(?:[，。！!]|$)''',
+  ).firstMatch(user);
+  if (name != null && !RegExp(r'^(?:你|他|她|它|不要|什么)').hasMatch(name[1]!)) {
+    facts['name'] = name[0]!;
+  }
+  if (RegExp(r'''^(?:以后)?不要再叫我([^\s，。！？!?,;；:\n“”"'<>]{1,24})[。！!]?$''')
+      .hasMatch(user)) {
+    facts['name'] = user;
+  }
+  final cue = RegExp(
+    r'''^下(?:一)?次(?:如果)?我(?:会)?(?:说|说到)[“「"]([^”」"\n]{1,80})[”」"][，, ]*(?:请你|你就|请)(?:回答|回复|说)[“「"]([^”」"\n]{1,160})[”」"][。！!]?$''',
+  ).firstMatch(user);
+  if (cue != null) facts['cue:${cue[1]}'] = user;
+  if (!RegExp(r'[？?]').hasMatch(user)) {
+    for (final phrase in user.split(RegExp(r'[。！？!?；;\n]'))) {
+      final clause = phrase.trim();
+      if (clause.length > 90 ||
+          RegExp(r'''如果|今天|本次|这次|这一轮|这句话|暂时|可能|也许|不确定|能不能|可不可以|吗$|[「」“”"<>]''')
+              .hasMatch(clause) ||
+          !RegExp(
+            r'''^(?:请记住[，,：: ]*)?(?:以后|今后|平时|默认|从现在起|我(?:更)?(?:希望|喜欢|习惯)你|我的沟通偏好是)''',
+          ).hasMatch(clause) ||
+          !RegExp(
+            r'''回答|回复|说话|说得|说的|聊|语气|讲|建议|听我说|用(?:中文|英文|日文|英语|日语|粤语|简体|繁体)''',
+          ).hasMatch(clause)) {
+        continue;
+      }
+      for (final piece
+          in clause.split(RegExp(r'[，,、]|并且|同时|还是要')).map((s) => s.trim())) {
+        final matches = _styleDimensions.entries
+            .where((e) => e.value.hasMatch(piece))
+            .toList();
+        if (matches.length == 1) facts['style:${matches.single.key}'] = piece;
+      }
+    }
+  }
+  final retired = row['continuityRetired'];
+  if (retired is List) facts.removeWhere((k, _) => retired.contains(k));
+  return facts;
+}
+
+final _styleDimensions = {
+  'length': RegExp(r'''简短|简洁|精简|短一点|短一些|长篇|详细|长短随意|详略随意|展开讲|多一点细节|少说一点'''),
+  'advice': RegExp(r'''先听我说|多听少说|给(?:我)?建议|提建议|讲道理|给(?:我)?方案'''),
+  'tone': RegExp(r'''温柔|直接一点|直截了当|幽默|正式一点|随意一点|轻松一点'''),
+  'language': RegExp(r'''(?:用|说)(?:简体中文|繁体中文|中文|普通话|英语|英文|日语|日文|粤语)'''),
+};

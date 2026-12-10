@@ -321,6 +321,11 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
   void _restore() {
     final s = c.settings;
     options = jsonMap(jsonDecode(jsonEncode(s.options)));
+    if (options['officialFishModel'] is String) {
+      options['officialFishModel'] = FishAudio.officialModel(
+        options['officialFishModel'] as String,
+      );
+    }
     demo = s.demo;
     speak = s.speak;
     final values = {
@@ -1565,7 +1570,9 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
           ),
           if (official)
             _selectOption('officialFishModel', 'Fish Audio 模型', {
-              '': '使用服务默认模型',
+              '': _officialTtsStatus['defaultModel'] == null
+                  ? '使用服务默认模型'
+                  : '${siteTranslate(context, '使用服务默认模型')} (${_officialTtsStatus['defaultModel']})',
               if (options['officialFishModel']?.toString().isNotEmpty == true)
                 '${options['officialFishModel']}':
                     '${options['officialFishModel']}',
@@ -1828,6 +1835,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
         ),
       ),
 
+      _toggle('siteKnowledgeEnabled', '检索站内公开资料', fallback: true),
       _toggle('knowledgeEnabled', '启用角色知识库', fallback: true),
       _hint('按对话相关性注入角色资料。知识库保存在此设备，条目单独保存立即生效。'),
       Wrap(

@@ -75,7 +75,7 @@ Map<String, String> nativeArticleStyles(
   if (['p', 'ul', 'ol'].contains(tag)) {
     result['margin'] = '0 0 1.25em';
     if (tag == 'p') {
-      result.addAll({'line-height': '1.62', 'color': articleCssColor(p.muted)});
+      result.addAll({'line-height': '1.8', 'color': articleCssColor(p.ink)});
     }
     if (tag != 'p') result['padding-left'] = '1.6em';
     if (element.parent?.localName == 'li' && tag != 'p') {

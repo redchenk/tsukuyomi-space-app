@@ -242,9 +242,7 @@ void main() {
     final pack = await c.workspace.context('我喜欢喝什么？');
     expect(pack.text, contains('乌龙茶'));
     expect(
-      api.calls.any(
-        (call) => call.$2.startsWith('/api/room/memory?purpose=chat'),
-      ),
+      api.calls.any((call) => call.$2.startsWith('/api/room/memory/search')),
       false,
     );
     api.offline = true;

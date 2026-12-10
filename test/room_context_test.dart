@@ -1,3 +1,5 @@
+import 'package:tsukuyomi_space_app/core/room_memory.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -45,6 +47,7 @@ class ContextSite extends FakeSite implements SiteDataService {
     ],
   };
 
+  Map<String, dynamic> memoryQuery = {};
   @override
   Future<Map<String, dynamic>> request(
     String site,
@@ -53,15 +56,16 @@ class ContextSite extends FakeSite implements SiteDataService {
     Map<String, dynamic>? body,
   ]) async {
     calls.add(path);
+    if (path == '/api/room/memory/search') memoryQuery = Map.of(body!);
     final uri = Uri.parse(path);
-    if (uri.path == '/api/room/memory') {
-      expect(uri.queryParameters['purpose'], 'chat');
-      expect(uri.queryParameters['limit'], '12');
+    if (uri.path == '/api/room/memory/search') {
+      expect(body!['purpose'], 'chat');
+      expect(body['limit'], '12');
       if (!memoryRequested.isCompleted) memoryRequested.complete();
       if (memoryFails) throw const ApiFailure('memory offline');
       return memoryGate == null ? memoryResult : memoryGate!.future;
     }
-    if (uri.path == '/api/room/persona-memory') {
+    if (uri.path == '/api/room/persona-memory/search') {
       return {
         'data': [
           for (var i = 0; i < 5; i++)
@@ -170,6 +174,18 @@ http.Response contextReply(http.Request request) => http.Response(
 );
 
 void main() {
+  test('only explicit lasting user preferences become continuity facts', () {
+    Map<String, String> facts(String input) =>
+        roomContinuityFacts({'content': '用户：$input\n八千代：以后回复详细一点'});
+    expect(facts('以后请你回复简短一点，语气温柔'), {
+      'style:length': '以后请你回复简短一点',
+      'style:tone': '语气温柔',
+    });
+    expect(facts('今天回复简短一点'), isEmpty);
+    expect(facts('假设以后请你回复简短一点'), isEmpty);
+    expect(facts('以后回复简短一点吗？'), isEmpty);
+    expect(facts('没有说明偏好'), isEmpty);
+  });
   test('regeneration revalidates memory ownership, revisions and deletion while freezing other reference data', () async {
     final site = SnapshotSite()
       ..rows = [
@@ -209,9 +225,7 @@ void main() {
     expect(retry.text, isNot(contains('同版本不能换片段')));
     expect(retry.text, isNot(contains('稍后会删除')));
     expect(retry.text, isNot(contains('不应覆盖重生成参考')));
-    final query = Uri.parse(
-      site.calls.where((p) => p.startsWith('/api/room/memory?')).last,
-    ).queryParameters;
+    final query = site.memoryQuery;
     expect(jsonDecode(query['memoryIds']!), ['kept', 'gone']);
     expect(jsonDecode(query['excludeTurnIds']!), ['current']);
     site.rows = [
@@ -319,7 +333,7 @@ void main() {
         expect(requests, 1);
         expect(
           site.calls.where(
-            (path) => Uri.parse(path).path == '/api/room/memory',
+            (path) => Uri.parse(path).path == '/api/room/memory/search',
           ),
           hasLength(1),
         );
@@ -346,7 +360,9 @@ void main() {
     expect(c.error, isEmpty);
     expect(requests, 1);
     expect(
-      site.calls.any((path) => Uri.parse(path).path == '/api/room/memory'),
+      site.calls.any(
+        (path) => Uri.parse(path).path == '/api/room/memory/search',
+      ),
       isFalse,
     );
   });
@@ -371,7 +387,9 @@ void main() {
     expect(c.error, isEmpty);
     expect(requests, 1);
     expect(
-      site.calls.any((path) => Uri.parse(path).path == '/api/room/memory'),
+      site.calls.any(
+        (path) => Uri.parse(path).path == '/api/room/memory/search',
+      ),
       isFalse,
     );
   });
@@ -404,7 +422,9 @@ void main() {
       await c.send('我喜欢喝什么？');
       expect(c.error, isEmpty);
       expect(
-        site.calls.any((path) => Uri.parse(path).path == '/api/room/memory'),
+        site.calls.any(
+          (path) => Uri.parse(path).path == '/api/room/memory/search',
+        ),
         isFalse,
       );
     },

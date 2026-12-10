@@ -37,6 +37,7 @@ const _aliases = {
   '/reality': '现实 关于 感谢 about',
   '/notifications': '通知 站内信 inbox notifications',
   '/user': '用户 个人中心 account profile',
+  '/payments': '充值 余额 钱包 支付宝 账单 wallet checkout top up billing payment',
   '/growth': '成长 月契 bond growth',
   '/attachments': '附件 上传 attachment',
 };

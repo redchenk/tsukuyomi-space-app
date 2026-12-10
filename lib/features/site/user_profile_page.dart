@@ -34,6 +34,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
   String _scope = '', _error = '', _notice = '', _category = '';
   bool _loading = true, _following = false;
   int _generation = 0;
+  String _query = '';
+  bool _popular = false;
+  final _search = TextEditingController();
   RoomController get c => widget.controller;
   String get username =>
       Uri.parse(widget.path).pathSegments.elementAtOrNull(1)?.trim() ?? '';
@@ -64,6 +67,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
     if (oldWidget.path != widget.path) {
       _generation++;
       _profile = {};
+      _query = '';
+      _search.clear();
+      _popular = false;
+      _category = '';
       _level = {};
       _category = '';
       _following = false;
@@ -76,6 +83,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _scope = _repo.scope;
       _generation++;
       _profile = {};
+      _query = '';
+      _search.clear();
+      _popular = false;
+      _category = '';
       _level = {};
       _following = false;
       _load();
@@ -180,7 +191,30 @@ class _UserProfilePageState extends State<UserProfilePage> {
   void dispose() {
     _generation++;
     c.removeListener(_accountChanged);
+    _search.dispose();
     super.dispose();
+  }
+
+  List<Map<String, dynamic>> get _visibleArticles {
+    final query = _query.trim().toLowerCase();
+    final visible = articles
+        .where(
+          (item) =>
+              (_category.isEmpty || item['category'] == _category) &&
+              [
+                item['title'],
+                item['excerpt'],
+              ].any((field) => '${field ?? ''}'.toLowerCase().contains(query)),
+        )
+        .toList();
+    String date(Map item) =>
+        '${item['published_at'] ?? item['publish_date'] ?? item['created_at'] ?? ''}';
+    int views(Map item) => int.tryParse('${item['view_count']}') ?? 0;
+    visible.sort((a, b) {
+      final order = _popular ? views(b).compareTo(views(a)) : 0;
+      return order != 0 ? order : date(b).compareTo(date(a));
+    });
+    return visible;
   }
 
   String _articlePath(Map item) =>
@@ -422,7 +456,30 @@ class _UserProfilePageState extends State<UserProfilePage> {
               children: [
                 if (articles.isEmpty)
                   const SiteText('暂无公开文章。当这位用户发布文章后，会在这里形成公开创作列表。'),
-                if (articles.isNotEmpty)
+                if (articles.isNotEmpty) ...[
+                  TextField(
+                    controller: _search,
+                    decoration: InputDecoration(
+                      labelText: siteTranslate(context, '搜索文章'),
+                      prefixIcon: const Icon(Icons.search),
+                    ),
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const SiteText('最新发布'),
+                        selected: !_popular,
+                        onSelected: (_) => setState(() => _popular = false),
+                      ),
+                      ChoiceChip(
+                        label: const SiteText('最多阅读'),
+                        selected: _popular,
+                        onSelected: (_) => setState(() => _popular = true),
+                      ),
+                    ],
+                  ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -445,10 +502,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
                         ),
                     ],
                   ),
-                const SizedBox(height: 18),
-                for (final article in articles.where(
-                  (item) => _category.isEmpty || item['category'] == _category,
-                ))
+                  const SizedBox(height: 18),
+                ],
+                if (articles.isNotEmpty && _visibleArticles.isEmpty)
+                  const SiteText('没有匹配的文章'),
+                for (final article in _visibleArticles)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 18),
                     child: SiteCard(

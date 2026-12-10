@@ -96,6 +96,59 @@ Future<void> _show(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'article receipts wait for visible time, retry too-soon and record one open',
+    (tester) async {
+      final site = _Site();
+      var reads = 0, opens = 0;
+      site.handler = (method, path, body) async {
+        if (method == 'GET' && path.endsWith('/articles/story')) {
+          return {
+            'success': true,
+            'data': {'id': 'story', 'title': '夜读', 'content': '正文'},
+            'reading': {'token': 'receipt', 'seconds': 3},
+          };
+        }
+        if (method == 'POST' && path.endsWith('/open')) {
+          opens++;
+        }
+        if (method == 'POST' && path.endsWith('/read')) {
+          reads++;
+          return {
+            'success': true,
+            'data': reads == 1 ? {'reason': 'too_soon'} : {'viewCount': 3},
+          };
+        }
+        return {'success': true, 'data': []};
+      };
+      final c = await _controller(site, loggedIn: false);
+      addTearDown(c.dispose);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _show(tester, c, '/articles/story');
+      expect(opens, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 10));
+      expect(reads, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 3));
+      expect(reads, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads, 2);
+      await tester.pump(const Duration(seconds: 10));
+      expect((opens, reads), (1, 2));
+      expect(
+        site.calls
+            .where(
+              (call) =>
+                  call.method == 'POST' &&
+                  (call.path.endsWith('/open') || call.path.endsWith('/read')),
+            )
+            .map((call) => call.body?['token']),
+        ['receipt', 'receipt', 'receipt'],
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('notification unread follows the actual website contract', () {
     expect(SiteNotification({'unread': false, 'is_read': 0}).unread, isFalse);

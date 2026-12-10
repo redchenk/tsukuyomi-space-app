@@ -101,6 +101,30 @@ Future<bool> openSiteLink(String base, String value) async {
   return launchUrl(url, mode: LaunchMode.externalApplication);
 }
 
+class SiteLikeIcon extends StatelessWidget {
+  const SiteLikeIcon(this.liked, {super.key, this.size});
+  final bool liked;
+  final double? size;
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      liked ? Icons.favorite : Icons.favorite_border,
+      key: ValueKey(liked),
+      size: size,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) return icon;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutBack,
+      transitionBuilder: (child, animation) => ScaleTransition(
+        scale: Tween(begin: .75, end: 1.0).animate(animation),
+        child: child,
+      ),
+      child: icon,
+    );
+  }
+}
+
 class SiteCard extends StatelessWidget {
   const SiteCard({
     super.key,
@@ -560,6 +584,16 @@ class SiteHeader extends StatelessWidget {
                       explore,
                       AppUpdateButton(onOpen: () => onGo('/app/update')),
                     ],
+                    if (box.maxWidth >=
+                        360 * (MediaQuery.textScalerOf(context).scale(14) / 14))
+                      IconButton(
+                        tooltip: siteTranslate(context, '支付中心'),
+                        onPressed: () => onGo('/payments'),
+                        icon: const Icon(
+                          Icons.account_balance_wallet_outlined,
+                          size: 19,
+                        ),
+                      ),
                     if (controller != null && (!compact || box.maxWidth > 460))
                       IconButton(
                         tooltip: siteTr(context, 'search'),

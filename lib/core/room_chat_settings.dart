@@ -224,6 +224,7 @@ class RoomChatSettings {
       if (before.isNotEmpty) '【角色前参考】\n$before',
       if (settings['referenceEnabled'] == true && card.isNotEmpty)
         '【角色卡表达参考】${jsonEncode({'source': 'imported_character_card', 'name': card['name'], 'description': text(card['description'], 1200), 'personality': text(card['personality'], 1800), 'scenario': text(card['scenario'], 800)})}',
+      '对方明确说过的表达偏好可以直接体现在语气、篇幅和回应方式上。以对方本轮要求为先，只在话题相关时提起往事。',
       if (after.isNotEmpty) '【角色后参考】\n$after',
     ].join('\n\n');
   }

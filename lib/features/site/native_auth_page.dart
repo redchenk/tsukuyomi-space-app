@@ -930,8 +930,6 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
               ),
             ),
             const SizedBox(height: 20),
-            if (_message.isNotEmpty)
-              nativeSiteFeedback(context, _message, error: _failure),
             ..._fields(),
             if (!qq && (_mode == 'password' || _mode == 'code'))
               Align(
@@ -962,6 +960,11 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
                       },
               ),
             ),
+            if (_message.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: nativeSiteFeedback(context, _message, error: _failure),
+              ),
             if (!qq && _mode != 'reset') ...[
               const SizedBox(height: 16),
               Row(
