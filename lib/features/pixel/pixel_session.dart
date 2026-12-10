@@ -181,7 +181,28 @@ class PixelSession extends ChangeNotifier {
         '/api/pixel-art/${ownOnly ? 'manage' : 'gallery'}?sort=$sort&limit=12&offset=${(target - 1) * 12}',
       );
       if (ticket != _request) return;
-      artworks = rowsOf(result['data']);
+      final rows = rowsOf(result['data']);
+      final api = controller.site;
+      if (!ownOnly &&
+          rows.isNotEmpty &&
+          controller.account != null &&
+          !controller.sessionExpired &&
+          api is SiteClient &&
+          api.translatesContent(controller.settings.siteUrl)) {
+        final ids = rows.map((row) => row['id']).join(',');
+        final result = await request(
+          'GET',
+          '/api/pixel-art/like-states?ids=${Uri.encodeQueryComponent(ids)}',
+        );
+        if (ticket != _request) return;
+        final states = {
+          for (final state in rowsOf(result['data'])) '${state['id']}': state,
+        };
+        for (final row in rows) {
+          row.addAll(states['${row['id']}'] ?? {});
+        }
+      }
+      artworks = rows;
       page = target;
       total =
           (mapOf(result['pagination'])['total'] as num?)?.toInt() ??
@@ -262,18 +283,15 @@ class PixelSession extends ChangeNotifier {
   }
 
   Future<void> like(Map<String, dynamic> artwork) async {
-    if (artwork['viewer_liked'] == true || artwork['viewer_liked'] == 1) {
-      notice = '已经点过赞了';
-      _changed();
-      return;
-    }
+    final liked =
+        artwork['viewer_liked'] == true || artwork['viewer_liked'] == 1;
     await _write(() async {
       final result = await request(
-        'POST',
+        liked ? 'DELETE' : 'POST',
         '/api/pixel-art/${Uri.encodeComponent('${artwork['id']}')}/like',
       );
-      _upsert(mapOf(result['data']));
-      notice = '已点赞';
+      _upsert({...mapOf(result['data']), 'viewer_liked': !liked});
+      notice = liked ? '已取消点赞' : '已点赞';
     });
   }
 

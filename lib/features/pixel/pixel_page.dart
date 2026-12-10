@@ -1298,11 +1298,9 @@ class _PixelPageState extends State<PixelPage> {
                                                   await session.like(artwork);
                                                 }
                                               },
-                                        icon: Icon(
+                                        icon: SiteLikeIcon(
                                           artwork['viewer_liked'] == true ||
-                                                  artwork['viewer_liked'] == 1
-                                              ? Icons.favorite
-                                              : Icons.favorite_border,
+                                              artwork['viewer_liked'] == 1,
                                         ),
                                         label: Text('${artwork['likes'] ?? 0}'),
                                       ),

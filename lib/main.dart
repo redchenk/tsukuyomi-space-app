@@ -664,6 +664,7 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
           return SharedRoomPage(
             controller: c,
             shareKey: Uri.parse(path!).pathSegments[2],
+            continueInRoom: Uri.parse(path).queryParameters['continue'] == '1',
             onGo: go,
             onTheme: _toggleTheme,
             loadNative: widget.loadNative,

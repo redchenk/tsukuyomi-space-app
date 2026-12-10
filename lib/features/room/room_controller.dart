@@ -960,6 +960,7 @@ class RoomController extends ChangeNotifier {
             previousReply: history.isEmpty ? '' : history.last.assistant,
           );
     final image = replacement == null ? attachment : null;
+    var sourceLinks = <String>[];
     final inputFiles = replacement == null
         ? List<Map<String, dynamic>>.of(files)
         : <Map<String, dynamic>>[];
@@ -1049,6 +1050,7 @@ class RoomController extends ChangeNotifier {
           return;
         }
         llm.referenceContext = context.text;
+        sourceLinks = context.sourceLinks;
       }
       if (generation != _generation || _disposed) return;
       final replies = refusal.isEmpty
@@ -1069,8 +1071,15 @@ class RoomController extends ChangeNotifier {
       }
       if (generation != _generation || _disposed) return;
       if (partial.trim().isEmpty) throw const ApiFailure('模型没有返回可显示的回复');
-      final cleaned = cleanRoomReply(partial);
-      if (cleaned.isEmpty) throw const ApiFailure('模型没有返回可显示的回复');
+      final spoken = cleanRoomReply(partial);
+      final label =
+          endpointUri(settings.siteUrl).host.endsWith('tsukuyomi-space.com')
+          ? 'Reference material'
+          : '参考资料';
+      final cleaned = refusal.isEmpty && sourceLinks.isNotEmpty
+          ? '$spoken\n\n$label：${sourceLinks.join(' · ')}'
+          : spoken;
+      if (spoken.isEmpty) throw const ApiFailure('模型没有返回可显示的回复');
       Map<String, dynamic>? savedImage = image;
       _committingGeneration = generation;
       if (replacement != null && account != null && !settings.demo) {
@@ -1208,7 +1217,14 @@ class RoomController extends ChangeNotifier {
             'replyEmotion': Live2DSemantics.infer(text)['expression'],
           },
         ),
-        speechRoomText(text),
+        speechRoomText(
+          text.replaceFirst(
+            RegExp(
+              r'\n\n(?:参考资料|参考資料|Reference material)：\[[^\n]+\]\(/[^\n]+\)$',
+            ),
+            '',
+          ),
+        ),
       );
       onPlayback();
     } catch (e) {

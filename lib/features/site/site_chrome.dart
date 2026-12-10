@@ -95,6 +95,23 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
       _pendingVisit = false,
       _started = false;
   int unread = 0, _unreadRequest = 0, _settingsRevision = 0, _routeRevision = 0;
+  int _latestUnread = 0, _viewedInbox = 0;
+  bool get pulseInbox =>
+      unread > 0 && _latestUnread > _viewedInbox && _route != '/notifications';
+  String get _inboxKey => 'inbox-visited:$origin:${room.account?.id}';
+  Future<void> rememberInbox(String id) async {
+    final newest = int.tryParse(id) ?? 0;
+    if (!authed || newest <= _viewedInbox) return;
+    _viewedInbox = newest;
+    final key = _inboxKey;
+    _notify();
+    try {
+      await room.storage.saveDraft(key, '$newest');
+    } catch (_) {
+      /* Retain the visit in this session. */
+    }
+  }
+
   NativeVisitPopup? popup;
   SiteBeian beian = const SiteBeian();
   Timer? _poll;
@@ -140,6 +157,8 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
     _unreadRequest++;
     _unreadFuture = null;
     unread = 0;
+    _latestUnread = 0;
+    _viewedInbox = 0;
     if (_origin != nextOrigin) {
       _origin = nextOrigin;
       _settingsRevision++;
@@ -300,12 +319,17 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
         'GET',
         '/api/user/notifications/unread-count',
       );
+      final seen = int.tryParse(await room.storage.draft(_inboxKey)) ?? 0;
       if (!_disposed &&
           current == owner &&
           ticket == _unreadRequest &&
           authed) {
+        if (seen > _viewedInbox) _viewedInbox = seen;
         final data = response['data'];
         if (response['success'] == true) {
+          _latestUnread = data is Map
+              ? int.tryParse('${data['latestUnreadId']}') ?? 0
+              : 0;
           unread = notificationUnreadCount(
             data is Map ? data['count'] : 0,
             const [],
@@ -502,14 +526,45 @@ class SiteNotificationBadge extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
-    final count = SiteChromeScope.maybeOf(context)?.unread ?? 0;
-    return Badge(
+    final chrome = SiteChromeScope.maybeOf(context);
+    final count = chrome?.unread ?? 0;
+    final badge = Badge(
       isLabelVisible: count > 0,
       backgroundColor: SitePalette.of(context).primary,
       textColor: Colors.white,
       child: Icon(Icons.notifications_none, size: size),
     );
+    if (chrome?.pulseInbox != true || MediaQuery.disableAnimationsOf(context)) {
+      return badge;
+    }
+    return _InboxPulse(child: badge);
   }
+}
+
+class _InboxPulse extends StatefulWidget {
+  const _InboxPulse({required this.child});
+  final Widget child;
+  @override
+  State<_InboxPulse> createState() => _InboxPulseState();
+}
+
+class _InboxPulseState extends State<_InboxPulse>
+    with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  )..repeat(reverse: true);
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ScaleTransition(
+    scale: Tween(begin: 1.0, end: 1.12).animate(_pulse),
+    child: widget.child,
+  );
 }
 
 class SiteVisitPopupOverlay extends StatelessWidget {

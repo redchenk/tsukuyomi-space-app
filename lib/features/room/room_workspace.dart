@@ -41,12 +41,38 @@ class RoomWorkspace extends ChangeNotifier {
     String text,
     List<String> excluded,
     List<String>? snapshotIds,
+    List<Map<String, dynamic>> continuity,
   ) async {
     if (!c.settings.flag('memoryEnabled', true)) return [];
     bool allowed(Map<String, dynamic> row) =>
         !excluded.contains(_sourceTurnId(row));
     if (usesLocalMemory) {
-      final owned = localMemories.where(allowed).toList();
+      final newest = localMemories.reversed.toList()
+        ..sort((a, b) => '${b['createdAt']}'.compareTo('${a['createdAt']}'));
+      final seen = <String>{};
+      final owned = <Map<String, dynamic>>[];
+      for (final row in newest) {
+        final facts = roomContinuityFacts(row);
+        final active = facts.entries
+            .where((e) => seen.add(e.key))
+            .map((e) => e.value)
+            .toList();
+        if (!allowed(row)) continue;
+        if (active.isNotEmpty && continuity.length < 4) {
+          continuity.add({
+            'id': row['id'],
+            'content': active.join('\n'),
+            'sourceTurnId': row['sourceTurnId'],
+          });
+        }
+        if (row['continuityRetired'] != null || facts.length != active.length) {
+          if (active.isNotEmpty) {
+            owned.add({...row, 'content': active.join('\n')});
+          }
+        } else {
+          owned.add(row);
+        }
+      }
       final rows = snapshotIds != null
           ? [for (final id in snapshotIds) ...owned.where((m) => m['id'] == id)]
           : (owned
@@ -78,9 +104,11 @@ class RoomWorkspace extends ChangeNotifier {
       if (snapshotIds != null) 'memoryIds': jsonEncode(snapshotIds),
     };
     final result = await request(
-      'GET',
-      Uri(path: '/api/room/memory', queryParameters: query).toString(),
+      'POST',
+      '/api/room/memory/search',
+      query,
     ).timeout(const Duration(seconds: 2));
+    continuity.addAll(jsonRows(result['continuity']).where(allowed));
     if (jsonMap(result['retrieval'])['backend'] == 'unavailable') {
       throw const ApiFailure('记忆暂不可用');
     }
@@ -93,6 +121,72 @@ class RoomWorkspace extends ChangeNotifier {
         )
         .take(memoryRetrievalLimit(c.settings))
         .toList();
+  }
+
+  Future<Map<String, dynamic>> _publicReferences(String query) async {
+    final site = c.settings.siteUrl, settings = c.settings;
+    const empty = {
+      'siteKnowledge': <Map<String, dynamic>>[],
+      'siteKnowledgeStatus': '',
+    };
+    if (settings.demo ||
+        c.site is! SiteDataService ||
+        !settings.flag('siteKnowledgeEnabled', true) ||
+        RegExp(
+          r'\b(?:sk-[a-z0-9]|ghp_|bearer\s)|(?:api[_ -]?key|密码|验证码)\s*[:：=]\s*\S+',
+          caseSensitive: false,
+        ).hasMatch(query) ||
+        !RegExp(
+          r'站内|网站|月读|月讀|百科|wiki|文章|教程|指南|配置|设置|模型|密钥|记忆|语音|一键包|gpt.?sovits|ollama|deepseek|api|live2d|room|mcp|图库|附件|像素|广场|签到|成长|注册|登录|日记|导入|导出|上传|网易云|八千代|ヤチヨ|yachiyo|辉夜|輝夜|かぐや|kaguya|彩叶|彩葉|kassen|remember|reply|black ony[xX]|绫|芦花|驹泽|乃依|諫山|谏山|帝明|fushi|doge|tutorial|settings|configure|memory|article|upload|gallery|sign.?in|how.*(?:site|model|voice)|設定|使い方|記憶|ログイン',
+          caseSensitive: false,
+        ).hasMatch(query)) {
+      return empty;
+    }
+    final allow =
+        !RegExp(
+          r'不(?:要)?剧透|别剧透|无剧透|没看完|还没看|no spoilers?|spoiler[- ]?free|ネタバレ(?:なし|禁止)',
+          caseSensitive: false,
+        ).hasMatch(query) &&
+        RegExp(
+          r'允许剧透|可以剧透|结局|结尾|真相|身世|时间旅行|八千年前|义体|回月球|已经看完|小说.*最后|spoilers? ok|ending|ネタバレ可|八千代.*辉夜.*关系',
+          caseSensitive: false,
+        ).hasMatch(query);
+    try {
+      final response =
+          await request('POST', '/api/knowledge/search', {
+            'query': String.fromCharCodes(query.runes.take(400)),
+            'scope': 'all',
+            'allowSpoilers': allow,
+          }).timeout(
+            Duration(
+              milliseconds: Uri.parse(site).host.endsWith('tsukuyomi-space.com')
+                  ? 2500
+                  : 900,
+            ),
+          );
+      final sources = jsonRows(jsonMap(response['data'])['sources'])
+          .take(5)
+          .where((row) {
+            final url = row['url'];
+            return row['id'] is String &&
+                row['title'] is String &&
+                row['content'] is String &&
+                url is String &&
+                RegExp(r"^/(?!/)[a-zA-Z0-9/%_.~!$&'()*+,;=:@?#-]*$")
+                    .hasMatch(url) &&
+                !RegExp(
+                  r'%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)',
+                  caseSensitive: false,
+                ).hasMatch(url);
+          })
+          .toList();
+      if (sources.isNotEmpty) {
+        return {'siteKnowledge': sources, 'siteKnowledgeStatus': ''};
+      }
+    } catch (_) {
+      /* A missing public index must not prevent chat. */
+    }
+    return {...empty, 'siteKnowledgeStatus': '本次站内资料检索没有可用依据。不确定时请明确说明。'};
   }
 
   List<Map<String, dynamic>> modelTools(Map<String, dynamic>? image) =>
@@ -579,6 +673,20 @@ class RoomWorkspace extends ChangeNotifier {
       );
     }
     if (allowed && !localMemories.any((m) => m['sourceTurnId'] == turn.id)) {
+      final currentFacts = roomContinuityFacts({'content': content});
+      if (currentFacts.isNotEmpty) {
+        for (final row in localMemories) {
+          final retired = roomContinuityFacts(row).keys
+              .where(currentFacts.containsKey)
+              .toList();
+          if (retired.isNotEmpty) {
+            row['continuityRetired'] = {
+              ...?((row['continuityRetired'] as List?)?.whereType<String>()),
+              ...retired,
+            }.toList();
+          }
+        }
+      }
       localMemories.add({
         'id': newTurnId(),
         'sourceTurnId': turn.id,
@@ -622,6 +730,12 @@ class RoomWorkspace extends ChangeNotifier {
     _contextKey = null;
     _contextSections = null;
     _contextMemories = [];
+    final continuity = <Map<String, dynamic>>[];
+    final corpusQuery = roomKnowledgeQuery(
+      text,
+      c.turns.where((turn) => !excludeTurnIds.contains(turn.id)).toList(),
+    );
+    final publicReferences = _publicReferences(corpusQuery);
     var memoryValid = true;
     var memoryRows = <Map<String, dynamic>>[];
     try {
@@ -631,6 +745,7 @@ class RoomWorkspace extends ChangeNotifier {
         previous == null
             ? null
             : priorMemories.map((m) => '${m['id']}').toList(),
+        continuity,
       );
       checkCurrent();
       if (previous != null) {
@@ -650,8 +765,14 @@ class RoomWorkspace extends ChangeNotifier {
       memoryValid = false;
       if (!c.sessionExpired) c.syncStatus = '记忆暂不可用，本轮仍可对话';
     }
+    final live = {...await publicReferences, 'continuity': continuity};
+    checkCurrent();
     if (previous != null) {
-      final sections = {...previous, 'memories': _memoryReferences(memoryRows)};
+      final sections = {
+        ...previous,
+        ...live,
+        'memories': _memoryReferences(memoryRows),
+      };
       if (memoryValid) {
         _contextKey = snapshotKey;
         _contextSections = previous;
@@ -665,6 +786,7 @@ class RoomWorkspace extends ChangeNotifier {
       );
     }
     final sections = <String, dynamic>{
+      ...live,
       'time': DateTime.now().toIso8601String(),
       'environment': [
         _referenceFacts(currentWorld),
@@ -687,10 +809,7 @@ class RoomWorkspace extends ChangeNotifier {
     }
     if (!s.demo) {
       await Future.wait(
-        [
-              'persona-memory?q=${Uri.encodeQueryComponent(text)}&limit=3',
-              '../site-feed?limit=20',
-            ]
+        ['persona-memory/search', '../site-feed?limit=20']
             .where(
               (path) =>
                   !path.startsWith('persona') ||
@@ -710,10 +829,11 @@ class RoomWorkspace extends ChangeNotifier {
             .map((path) async {
               try {
                 final result = await request(
-                  'GET',
+                  path.startsWith('../') ? 'GET' : 'POST',
                   path.startsWith('../')
                       ? '/api/site-feed?limit=20'
                       : '/api/room/$path',
+                  path.startsWith('../') ? null : {'q': text, 'limit': '5'},
                 ).timeout(const Duration(seconds: 2));
                 checkCurrent();
                 sections[path.startsWith('../')

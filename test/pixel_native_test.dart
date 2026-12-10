@@ -41,8 +41,12 @@ class PixelApi extends FakeSite implements SiteDataService {
         'pagination': {'total': 25},
       };
     }
-    if (method == 'POST' && path.endsWith('/like')) {
-      artwork = {...artwork, 'viewer_liked': true, 'likes': 1};
+    if (path.endsWith('/like')) {
+      artwork = {
+        ...artwork,
+        'viewer_liked': method == 'POST',
+        'likes': method == 'POST' ? 1 : 0,
+      };
       return {'data': artwork};
     }
     if (method == 'POST' || method == 'PUT') {
@@ -219,9 +223,9 @@ void main() {
       expect(api.calls.last.$2, '/api/pixel-art/a');
       await session.like(api.artwork);
       expect(api.calls.last.$2, '/api/pixel-art/a/like');
-      final count = api.calls.length;
       await session.like(api.artwork);
-      expect(api.calls.length, count);
+      expect(api.calls.last.$1, 'DELETE');
+      expect(api.artwork['likes'], 0);
     },
   );
   test(

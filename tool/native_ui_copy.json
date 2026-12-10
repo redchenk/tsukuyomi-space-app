@@ -3323,5 +3323,40 @@
     "正在思考…",
     "考え中…",
     "Thinking…"
+  ],
+  [
+    "检索站内公开资料",
+    "サイトの公開資料を検索",
+    "Search public site references"
+  ],
+  [
+    "添加附件与工具",
+    "添付とチャットツール",
+    "Attachments and chat tools"
+  ],
+  [
+    "最多阅读",
+    "閲覧数順",
+    "Most read"
+  ],
+  [
+    "没有匹配的文章",
+    "一致する記事はありません",
+    "No matching articles"
+  ],
+  [
+    "演出控制",
+    "演出コントロール",
+    "Performance controls"
+  ],
+  [
+    "最新发布",
+    "新着順",
+    "Latest"
+  ],
+  [
+    "搜索文章",
+    "記事を検索",
+    "Search articles"
   ]
 ]

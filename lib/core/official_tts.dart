@@ -116,7 +116,9 @@ class OfficialTtsClient {
         : '';
     final fish = engine.isNotEmpty || settings.flag('officialSupportsEmotion');
     final emotion = fish ? FishAudio.emotion(settings) : '';
-    final model = fish ? settings.option('officialFishModel') : '';
+    final model = fish
+        ? FishAudio.officialModel(settings.option('officialFishModel'))
+        : '';
     final records = cache.records;
     final fingerprint = sha256
         .convert(

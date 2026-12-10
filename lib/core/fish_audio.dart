@@ -4,6 +4,8 @@ import 'models.dart';
 class FishAudio {
   static const endpoint = 'https://api.fish.audio/v1/tts';
   static const voice = 'a746d80afdb5451ca44c63401c001c9b';
+  static String officialModel(String id) =>
+      id == 's2.1-pro-free' ? 's2.1-pro' : id;
   static const models = [
     's2.1-pro',
     'drama-3',

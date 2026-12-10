@@ -14,6 +14,7 @@ class SharedRoomPage extends StatefulWidget {
     required this.controller,
     required this.shareKey,
     required this.onGo,
+    this.continueInRoom = false,
     this.onTheme,
     this.loadNative = true,
     this.modelLoader,
@@ -23,7 +24,7 @@ class SharedRoomPage extends StatefulWidget {
   final String shareKey;
   final ValueChanged<String> onGo;
   final VoidCallback? onTheme;
-  final bool loadNative;
+  final bool loadNative, continueInRoom;
   final Future<Live2DModel> Function()? modelLoader;
   final Future<StudioRuntime> Function()? motionLoader;
   @override
@@ -33,6 +34,7 @@ class SharedRoomPage extends StatefulWidget {
 class _SharedRoomPageState extends State<SharedRoomPage> {
   bool _loading = true;
   String _error = '';
+  Map<String, dynamic> _share = {};
   int _epoch = 0;
   @override
   void initState() {
@@ -45,7 +47,11 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
   String get _owner =>
       '${widget.controller.settings.siteUrl}|${widget.controller.scope}|${widget.controller.account?.id}|${widget.controller.sessionExpired}';
   void _ready() {
-    if (!widget.controller.canSend || _loadedOwner == _owner) return;
+    if (widget.controller.loading ||
+        (widget.continueInRoom && !widget.controller.canSend) ||
+        _loadedOwner == _owner) {
+      return;
+    }
     _loadedOwner = _owner;
     _load();
   }
@@ -58,7 +64,12 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
       widget.controller.addListener(_ready);
     }
     if (oldWidget.controller != widget.controller ||
-        oldWidget.shareKey != widget.shareKey) {
+        oldWidget.shareKey != widget.shareKey ||
+        oldWidget.continueInRoom != widget.continueInRoom) {
+      oldWidget.controller.leaveSharedConversation(
+        shareKey: oldWidget.shareKey,
+        notify: false,
+      );
       _loadedOwner = null;
       _ready();
     }
@@ -80,7 +91,14 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
       if (!mounted || epoch != _epoch || owner != _owner) {
         return;
       }
-      widget.controller.showSharedConversation(mapOf(response['data']));
+      _share = mapOf(response['data']);
+      if (_share['assistantMessage'] is! String ||
+          _share['shareKey'] != widget.shareKey) {
+        throw const FormatException('分享内容不可用');
+      }
+      if (widget.continueInRoom) {
+        widget.controller.showSharedConversation(_share);
+      }
     } catch (e) {
       if (mounted && epoch == _epoch && owner == _owner) {
         setState(() => _error = '$e');
@@ -123,6 +141,42 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
                     ),
                   ],
                 ),
+        ),
+      );
+    }
+    if (!widget.continueInRoom) {
+      return Scaffold(
+        appBar: AppBar(title: const SiteText('公开对话片段')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              Text(
+                textOf(_share, 'title'),
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              for (final (speaker, message) in [
+                (textOf(_share, 'author', '访客'), textOf(_share, 'userMessage')),
+                ('八千代', textOf(_share, 'assistantMessage')),
+              ]) ...[
+                const SizedBox(height: 20),
+                Text(speaker, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                SelectableText(message),
+              ],
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: () => widget.onGo(
+                  '/room/shared/${Uri.encodeComponent(widget.shareKey)}?continue=1',
+                ),
+                child: const SiteText('在房间继续对话'),
+              ),
+              TextButton(
+                onPressed: () => widget.onGo('/hub'),
+                child: const SiteText('返回大厅'),
+              ),
+            ],
+          ),
         ),
       );
     }

@@ -73,11 +73,15 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   Timer? _debounce, _readingTimer;
   final _visibleReading = Stopwatch();
   String _readingToken = '';
+  Duration _requiredReading = Duration.zero;
+  bool _submittingRead = false, _routeVisible = false;
+  int _readRetries = 0, _readEpoch = 0;
+  DateTime? _articleHiddenAt;
+  bool _openedArticle = false;
   String _growthInviteSource = '';
   String _profileTab = '个人资料';
   final List<String> _diaryCursors = [''];
   final Set<String> _expandedReplies = {};
-  bool _readingSent = false;
   RoomController get c => widget.controller;
   String get pagePath {
     final path = nativeSitePath(Uri.parse(widget.path)) ?? widget.path;
@@ -134,6 +138,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         Uri.parse(pagePath).replace(fragment: '');
     _queueAnchor(Uri.parse(pagePath).fragment, stopScrolling: false);
     if (documentChanged) {
+      _resetReading();
       _request++;
       _writeRevision++;
       _working = false;
@@ -221,6 +226,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   void _accountChanged() {
     if (!mounted) return;
     if (_scope != repo.scope) {
+      _resetReading();
       _scope = repo.scope;
       _request++;
       _writeRevision++;
@@ -242,11 +248,29 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
+    _scheduleReading();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _visibleReading.stop();
-    if (state == AppLifecycleState.resumed &&
-        mounted &&
-        ModalRoute.of(context)?.isCurrent == true) {
+    if (article && state != AppLifecycleState.resumed) {
+      _articleHiddenAt ??= DateTime.now();
+    }
+    if (article && state == AppLifecycleState.resumed) {
+      final hidden = _articleHiddenAt;
+      _articleHiddenAt = null;
+      if (_routeVisible &&
+          hidden != null &&
+          DateTime.now().difference(hidden) >= const Duration(minutes: 30)) {
+        _resetReading();
+        unawaited(_load());
+      }
+    }
+    _scheduleReading();
+    if (state == AppLifecycleState.resumed && _routeVisible && !article) {
       _load();
     }
   }
@@ -453,6 +477,12 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         _loading = false;
       });
       if (route == '/notifications' && !doc.cached) {
+        final first = _notificationItems(_payload).firstOrNull;
+        if (_page == 1 &&
+            first != null &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(SiteChromeScope.maybeOf(context)?.rememberInbox(first.id));
+        }
         publishSiteUnread(
           context,
           notificationUnreadCount(
@@ -462,7 +492,14 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         );
       }
       if (route == '/plaza') _revealPendingAnchor();
-      if (article && !doc.cached) _beginReading(doc.payload);
+      if (article && !doc.cached && _readingToken.isEmpty) {
+        final api = repo.api;
+        if (api is SiteClient && api.translatesContent(c.settings.siteUrl)) {
+          unawaited(_fetchReaderReceipt(ticket));
+        } else {
+          _beginReading(doc.payload);
+        }
+      }
       final extras = <String, String>{
         if ((article || route == '/plaza') && c.account != null)
           'likedMessages': '/api/messages/liked',
@@ -536,49 +573,112 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     }
   }
 
-  void _beginReading(Map<String, dynamic> payload) {
+  Future<void> _fetchReaderReceipt(int ticket) async {
+    try {
+      final payload = await repo.api.request(
+        c.settings.siteUrl,
+        'GET',
+        '/api/articles/${Uri.encodeComponent(articleId)}/live/${DateTime.now().millisecondsSinceEpoch}',
+      );
+      if (mounted && ticket == _request) _beginReading(payload);
+    } catch (_) {
+      /* The published translation remains available to read. */
+    }
+  }
+
+  void _resetReading() {
+    _readEpoch++;
     _readingTimer?.cancel();
-    _readingToken = textOf(mapOf(payload['reading']), 'token');
-    if (_readingToken.isEmpty || _readingSent) return;
     _visibleReading
-      ..reset()
-      ..start();
-    final scope = repo.scope;
-    _readingTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
-      if (!mounted || scope != repo.scope) {
-        timer.cancel();
-        return;
-      }
-      final active =
-          ModalRoute.of(context)?.isCurrent == true &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      if (!active) {
-        _visibleReading.stop();
-        return;
-      }
-      _visibleReading.start();
-      if (_visibleReading.elapsed.inSeconds < 13) return;
-      timer.cancel();
-      try {
-        final result = await repo.api.request(
-          c.settings.siteUrl,
-          'POST',
-          '/api/articles/$articleId/read',
-          {'token': _readingToken},
+      ..stop()
+      ..reset();
+    _readingToken = '';
+    _openedArticle = false;
+    _articleHiddenAt = null;
+    _readRetries = 0;
+    _submittingRead = false;
+  }
+
+  void _beginReading(Map<String, dynamic> payload) {
+    final reading = mapOf(payload['reading']);
+    final token = textOf(reading, 'token');
+    if (token.isEmpty || _readingToken.isNotEmpty) return;
+    _resetReading();
+    _readingToken = token;
+    final seconds = num.tryParse('${reading['seconds']}');
+    _requiredReading = Duration(
+      milliseconds:
+          (((seconds != null && seconds.isFinite && seconds > 0
+                      ? seconds.clamp(0.001, 86400)
+                      : 3) *
+                  1000)
+              .ceil()),
+    );
+    _scheduleReading();
+  }
+
+  void _scheduleReading() {
+    _readingTimer?.cancel();
+    _visibleReading.stop();
+    if (!_routeVisible ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        _readingToken.isEmpty ||
+        _submittingRead) {
+      return;
+    }
+    if (!_openedArticle) unawaited(_recordArticleOpen());
+    _visibleReading.start();
+    _readingTimer = Timer(
+      _requiredReading - _visibleReading.elapsed,
+      _submitRead,
+    );
+  }
+
+  Future<void> _recordArticleOpen() async {
+    final epoch = _readEpoch;
+    _openedArticle = true;
+    try {
+      await repo.api.request(
+        c.settings.siteUrl,
+        'POST',
+        '/api/articles/${Uri.encodeComponent(articleId)}/open',
+        {'token': _readingToken},
+      );
+    } catch (_) {
+      if (mounted && epoch == _readEpoch) _openedArticle = false;
+    }
+  }
+
+  Future<void> _submitRead() async {
+    if (!_routeVisible ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    final epoch = _readEpoch;
+    _visibleReading.stop();
+    _submittingRead = true;
+    try {
+      final result = await repo.api.request(
+        c.settings.siteUrl,
+        'POST',
+        '/api/articles/${Uri.encodeComponent(articleId)}/read',
+        {'token': _readingToken},
+      );
+      if (!mounted || epoch != _readEpoch) return;
+      final data = mapOf(result['data']);
+      if (data['reason'] == 'too_soon') throw const FormatException('too_soon');
+      if (data['viewCount'] is num && _payload['data'] is Map) {
+        setState(
+          () => (_payload['data'] as Map)['view_count'] = data['viewCount'],
         );
-        if (mounted && repo.scope == scope) {
-          _readingSent = true;
-          final data = mapOf(result['data']);
-          if (data['viewCount'] != null) {
-            setState(
-              () => (_payload['data'] as Map)['view_count'] = data['viewCount'],
-            );
-          }
-        }
-      } catch (_) {
-        /* A manual refresh gets a fresh reading receipt. */
       }
-    });
+    } catch (_) {
+      if (!mounted || epoch != _readEpoch || ++_readRetries > 2) return;
+      _submittingRead = false;
+      _visibleReading.reset();
+      _requiredReading = const Duration(seconds: 1);
+      _scheduleReading();
+    }
   }
 
   Future<Map<String, dynamic>?> _write(
@@ -1378,23 +1478,18 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
             children: [
               if (!(route == '/plaza' && reply))
                 TextButton.icon(
-                  onPressed: _working || _messageLiked(m)
+                  onPressed: _working
                       ? null
                       : () async {
                           if (await _write(
-                                'POST',
+                                _messageLiked(m) ? 'DELETE' : 'POST',
                                 '/api/messages/${m['id']}/like',
                               ) !=
                               null) {
                             await _load();
                           }
                         },
-                  icon: Icon(
-                    _messageLiked(m)
-                        ? CupertinoIcons.heart_fill
-                        : CupertinoIcons.heart,
-                    size: 16,
-                  ),
+                  icon: SiteLikeIcon(_messageLiked(m), size: 16),
                   label: Text(
                     '${route == '/plaza' ? '${plazaCopy(context, '喜欢')} ' : ''}${m['like_count'] ?? 0}',
                   ),
@@ -2142,9 +2237,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
                         await _load();
                       }
                     },
-                    icon: Icon(
-                      liked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                    ),
+                    icon: SiteLikeIcon(liked),
                     label: Text(
                       '${siteTranslate(context, liked ? '已点赞' : '点赞')} ${mapOf(_extra['like'])['count'] ?? a['like_count'] ?? 0}',
                     ),

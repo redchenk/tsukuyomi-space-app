@@ -909,20 +909,44 @@ class _WikiPageState extends State<WikiPage> {
             },
           ),
         ),
-        NativeSiteSection(
-          title: '本页目录',
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        if (MediaQuery.sizeOf(context).width <= 860)
+          ExpansionTile(
+            key: ValueKey('contents:${widget.path}'),
+            title: const SiteText('本页目录'),
             children: [
-              for (final link in links)
-                OutlinedButton(
-                  onPressed: () => _jump('${link['id']}'),
-                  child: Text('${link['label']}'),
+              Builder(
+                builder: (ctx) => Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final link in links)
+                      OutlinedButton(
+                        onPressed: () {
+                          ExpansibleController.of(ctx).collapse();
+                          _jump('${link['id']}');
+                        },
+                        child: Text('${link['label']}'),
+                      ),
+                  ],
                 ),
+              ),
             ],
+          )
+        else
+          NativeSiteSection(
+            title: '本页目录',
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final link in links)
+                  OutlinedButton(
+                    onPressed: () => _jump('${link['id']}'),
+                    child: Text('${link['label']}'),
+                  ),
+              ],
+            ),
           ),
-        ),
         if (source.isNotEmpty) ...[
           _section(
             'source-profile',

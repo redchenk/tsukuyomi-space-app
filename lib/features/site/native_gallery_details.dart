@@ -22,8 +22,14 @@ List<String> galleryImageUrls(Map asset, String site, {bool preview = true}) {
     for (final key in keys) {
       final value = '${asset[key] ?? ''}'.trim();
       if (value.isEmpty) continue;
-      final target = endpointUri(site).resolve(value);
-      if (['http', 'https'].contains(target.scheme)) return '$target';
+      final uri = Uri.tryParse(value);
+      if (uri == null) continue;
+      final target = endpointUri(site).resolveUri(uri);
+      if (['http', 'https'].contains(target.scheme) &&
+          target.host.isNotEmpty &&
+          target.userInfo.isEmpty) {
+        return '$target';
+      }
     }
     return '';
   }
@@ -36,8 +42,11 @@ List<String> galleryImageUrls(Map asset, String site, {bool preview = true}) {
     'url',
     'preview_url',
   ]);
+  final fallback = first(['fallback_url']);
   return {
     if (preview && small.isNotEmpty) small,
+    if (!preview && full.isNotEmpty) full,
+    if (fallback.isNotEmpty) fallback,
     if (full.isNotEmpty) full,
   }.toList();
 }
@@ -337,10 +346,34 @@ class NativeUserLevelBadge extends StatelessWidget {
   }
 }
 
-String galleryImageTitle(Map asset) => nativeAssetName(asset).replaceFirst(
-  RegExp(r'\.(?:png|jpe?g|webp|gif|avif|heic)$', caseSensitive: false),
-  '',
-);
+String galleryImageTitle(Map asset) {
+  final meta = mapOf(asset['metadata']);
+  final generated = RegExp(
+    r'^(?:(?:img|image|dsc|pxl|screenshot|截屏|屏幕截图|微信图片|mmexport)[_ .-]*\d|\d{7,}|[\da-f]{20,}(?:-|$)|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$)',
+    caseSensitive: false,
+  );
+  for (final field in ['title', 'fileName', 'alt']) {
+    final name = textOf(meta, field).trim().replaceFirst(
+      RegExp(r'\.(?:png|jpe?g|webp|gif|avif|heic)$', caseSensitive: false),
+      '',
+    );
+    if (name.isNotEmpty &&
+        !generated.hasMatch(name) &&
+        !{
+          '图库图片',
+          '图片',
+          'gallery image',
+          'image',
+        }.contains(name.toLowerCase())) {
+      return name;
+    }
+  }
+  return [
+    galleryUploaderName(asset),
+    if ((asset['created_at'] ?? asset['updated_at']) != null)
+      dateText(asset['created_at'] ?? asset['updated_at']),
+  ].join(' · ');
+}
 
 List<String> galleryTags(Map asset) {
   final metadata = asset['metadata'];
@@ -360,7 +393,19 @@ Future<Uint8List> downloadGalleryBytes(
   if (urls.isEmpty) throw const ApiFailure('图片没有可用的下载地址');
   final connection = client ?? http.Client();
   try {
-    var target = Uri.parse(urls.first);
+    final fallback = '${asset['fallback_url'] ?? ''}';
+    final origin = endpointUri(site);
+    final direct = Uri.tryParse(fallback);
+    var target = urls
+        .map(Uri.parse)
+        .firstWhere(
+          (url) =>
+              direct != null &&
+              fallback.isNotEmpty &&
+              url.origin == origin.origin &&
+              url == origin.resolveUri(direct),
+          orElse: () => Uri.parse(urls.first),
+        );
     for (var hop = 0; hop < 6; hop++) {
       if (isCurrent?.call() == false) {
         throw const ApiFailure('账号已切换，请重试', status: 409);
@@ -411,6 +456,7 @@ Future<Uint8List> downloadGalleryBytes(
 class NativeGalleryViewer extends StatefulWidget {
   const NativeGalleryViewer({
     super.key,
+    this.likeButton,
     required this.initial,
     required this.assets,
     required this.site,
@@ -423,6 +469,7 @@ class NativeGalleryViewer extends StatefulWidget {
     required this.canDelete,
     required this.isCurrent,
   });
+  final Widget Function(Map<String, dynamic>)? likeButton;
   final Map<String, dynamic> initial;
   final List<Map<String, dynamic>> assets;
   final String site;
@@ -628,6 +675,8 @@ class _NativeGalleryViewerState extends State<NativeGalleryViewer> {
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            if (widget.likeButton != null && !widget.manage)
+                              widget.likeButton!(asset),
                             TextButton(
                               onPressed: username.isEmpty
                                   ? null

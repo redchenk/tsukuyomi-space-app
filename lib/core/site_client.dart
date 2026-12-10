@@ -278,6 +278,11 @@ class SiteClient
     }
     if (!official &&
         translatesContent(site) &&
+        !{
+          '/api/pixel-art/like-states',
+          '/api/messages/liked',
+        }.contains(target.path) &&
+        !RegExp(r'^/api/articles/[^/]+/live/[^/]+$').hasMatch(target.path) &&
         const {'GET', 'HEAD'}.contains(method) &&
         RegExp(
           r'^/api/(?:live/[^/]+/)?(?:settings|hub-preview|articles|messages|assets/gallery|pixel-art|friend-links)(?:[/?#]|$)',

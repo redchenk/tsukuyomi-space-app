@@ -323,6 +323,42 @@ class RoomComposerState extends State<RoomComposer> {
         ),
       ),
     );
+    final toolMenu = PopupMenuButton<String>(
+      tooltip: siteTranslate(context, '添加附件与工具'),
+      enabled: c.canSend,
+      icon: const Icon(Icons.add),
+      onSelected: (v) {
+        if (v == 'image') {
+          widget.onAttach();
+        } else if (v == 'file') {
+          _document();
+        } else if (v == 'ocr') {
+          _document(ocr: true);
+        } else {
+          c.toggleDeepseek(v);
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'image', child: SiteText('添加图片')),
+        const PopupMenuItem(value: 'file', child: SiteText('添加文件')),
+        if (c.deepseekSupported) ...[
+          const PopupMenuItem(value: 'ocr', child: SiteText('提取文字 OCR')),
+          for (final option in [
+            ('deepseekThinking', '深度思考'),
+            ('deepseekSearch', '联网搜索'),
+            ('deepseekReadUrl', '阅读链接'),
+          ])
+            CheckedPopupMenuItem(
+              value: option.$1,
+              checked: c.settings.flag(
+                option.$1,
+                option.$1 == 'deepseekReadUrl',
+              ),
+              child: SiteText(option.$2),
+            ),
+        ],
+      ],
+    );
     final compact =
         mobile &&
         MediaQuery.sizeOf(context).height -
@@ -338,44 +374,7 @@ class RoomComposerState extends State<RoomComposer> {
         ),
         child: Row(
           children: [
-            PopupMenuButton<String>(
-              tooltip: '添加附件与工具',
-              icon: const Icon(Icons.add),
-              onSelected: (v) {
-                if (v == 'image') {
-                  widget.onAttach();
-                } else if (v == 'file') {
-                  _document();
-                } else if (v == 'ocr') {
-                  _document(ocr: true);
-                } else {
-                  c.toggleDeepseek(v);
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'image', child: SiteText('添加图片')),
-                const PopupMenuItem(value: 'file', child: SiteText('添加文件')),
-                if (c.deepseekSupported) ...[
-                  const PopupMenuItem(
-                    value: 'ocr',
-                    child: SiteText('提取文字 OCR'),
-                  ),
-                  for (final option in [
-                    ('deepseekThinking', '深度思考'),
-                    ('deepseekSearch', '联网搜索'),
-                    ('deepseekReadUrl', '阅读链接'),
-                  ])
-                    CheckedPopupMenuItem(
-                      value: option.$1,
-                      checked: c.settings.flag(
-                        option.$1,
-                        option.$1 == 'deepseekReadUrl',
-                      ),
-                      child: SiteText(option.$2),
-                    ),
-                ],
-              ],
-            ),
+            toolMenu,
             Expanded(child: input),
             if (c.deepseekSupported)
               IconButton(
@@ -394,7 +393,7 @@ class RoomComposerState extends State<RoomComposer> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (c.deepseekSupported)
+        if (!mobile && c.deepseekSupported)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -476,12 +475,13 @@ class RoomComposerState extends State<RoomComposer> {
               input,
               Row(
                 children: [
-                  attach,
-                  IconButton(
-                    tooltip: '添加文件',
-                    onPressed: c.canSend ? _document : null,
-                    icon: const Icon(Icons.attach_file),
-                  ),
+                  if (mobile) toolMenu else attach,
+                  if (!mobile)
+                    IconButton(
+                      tooltip: '添加文件',
+                      onPressed: c.canSend ? _document : null,
+                      icon: const Icon(Icons.attach_file),
+                    ),
                   if (c.deepseekSupported)
                     IconButton(
                       tooltip: c.recordingInput ? '停止录音并转写' : '语音输入',
