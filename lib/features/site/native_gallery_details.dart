@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../core/room_files.dart';
 import 'gallery_copy.dart';
 import 'native_asset_service.dart';
+import 'reader_photo.dart';
 import 'site_widgets.dart';
 
 import '../../core/models.dart';
@@ -80,7 +81,7 @@ class NativeGalleryImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final urls = galleryImageUrls(asset, site, preview: preview);
+    final sources = galleryImageUrls(asset, site, preview: preview);
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth.isFinite
@@ -89,11 +90,35 @@ class NativeGalleryImage extends StatelessWidget {
         final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context))
             .ceil()
             .clamp(1, preview ? 1200 : 2560);
-        Widget imageAt(int index) => index >= urls.length
+        final urls = <String>{};
+        if (preview) {
+          final src =
+              ['preview_url', 'access_url', 'display_url', 'url']
+                  .map((k) => textOf(asset, k))
+                  .where((v) => v.isNotEmpty)
+                  .firstOrNull ??
+              '';
+          final key = cacheWidth <= 320
+              ? 'thumbnail_small_url'
+              : cacheWidth <= 640
+              ? 'thumbnail_url'
+              : 'thumbnail_large_url';
+          final variant = textOf(asset, key);
+          if (variant.isNotEmpty) {
+            urls.addAll(galleryImageUrls({'url': variant}, site));
+          }
+          final generated = artworkPreview(src, cacheWidth);
+          if (generated != src) {
+            urls.addAll(galleryImageUrls({'url': generated}, site));
+          }
+        }
+        urls.addAll(sources);
+        final candidates = urls.toList();
+        Widget imageAt(int index) => index >= candidates.length
             ? const Center(child: Icon(Icons.broken_image_outlined))
             : Image.network(
-                urls[index],
-                headers: galleryMediaHeaders(urls[index], site, cookie),
+                candidates[index],
+                headers: galleryMediaHeaders(candidates[index], site, cookie),
                 fit: fit,
                 cacheWidth: cacheWidth,
                 filterQuality: FilterQuality.low,
@@ -457,6 +482,8 @@ class NativeGalleryViewer extends StatefulWidget {
   const NativeGalleryViewer({
     super.key,
     this.likeButton,
+    this.discussion,
+    this.tools,
     required this.initial,
     required this.assets,
     required this.site,
@@ -469,7 +496,7 @@ class NativeGalleryViewer extends StatefulWidget {
     required this.canDelete,
     required this.isCurrent,
   });
-  final Widget Function(Map<String, dynamic>)? likeButton;
+  final Widget Function(Map<String, dynamic>)? likeButton, discussion, tools;
   final Map<String, dynamic> initial;
   final List<Map<String, dynamic>> assets;
   final String site;
@@ -582,231 +609,263 @@ class _NativeGalleryViewerState extends State<NativeGalleryViewer> {
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 1040,
-              maxHeight: MediaQuery.sizeOf(context).height - 24,
+              maxHeight: (MediaQuery.sizeOf(context).height - 24).clamp(
+                120,
+                1600,
+              ),
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            g('图片预览', 'Image preview', '画像プレビュー'),
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        if (canBrowse) ...[
-                          IconButton(
-                            key: const Key('gallery-viewer-previous'),
-                            tooltip: g('上一张图片', 'Previous image', '前の画像'),
-                            onPressed: () => browse(-1),
-                            icon: const Icon(Icons.arrow_back, size: 18),
-                          ),
-                          Text(
-                            '${index + 1} / ${widget.assets.length}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          IconButton(
-                            key: const Key('gallery-viewer-next'),
-                            tooltip: g('下一张图片', 'Next image', '次の画像'),
-                            onPressed: () => browse(1),
-                            icon: const Icon(Icons.arrow_forward, size: 18),
-                          ),
-                        ],
-                        IconButton(
-                          key: const Key('gallery-viewer-close'),
-                          focusNode: closeFocus,
-                          autofocus: true,
-                          tooltip: g(
-                            '关闭图片预览',
-                            'Close image preview',
-                            'プレビューを閉じる',
-                          ),
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close, size: 20),
-                        ),
-                      ],
-                    ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
                   ),
-                  ColoredBox(
-                    color: colors.surfaceContainerLowest,
-                    child: InteractiveViewer(
-                      key: ValueKey(asset['id']),
-                      minScale: 1,
-                      maxScale: 5,
-                      child: NativeGalleryImage(
-                        asset: asset,
-                        site: widget.site,
-                        cookie: widget.cookie,
-                        preview: false,
-                        height:
-                            (MediaQuery.sizeOf(context).height *
-                                    (MediaQuery.sizeOf(context).width < 720
-                                        ? .42
-                                        : .55))
-                                .clamp(120, 580),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
                           galleryImageTitle(asset),
                           key: const Key('gallery-viewer-title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            height: 1.5,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (widget.likeButton != null && !widget.manage)
-                              widget.likeButton!(asset),
-                            TextButton(
-                              onPressed: username.isEmpty
-                                  ? null
-                                  : () => widget.onProfile(asset),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  NativeGalleryAvatar(
-                                    asset: asset,
-                                    site: widget.site,
-                                    cookie: widget.cookie,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      username.isEmpty
-                                          ? g(
-                                              '站点归档',
-                                              'Site archive',
-                                              'サイトアーカイブ',
-                                            )
-                                          : galleryUploaderName(asset),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if ('${asset['owner_id'] ?? ''}'
-                                      .isNotEmpty) ...[
-                                    const SizedBox(width: 6),
-                                    NativeUserLevelBadge(
-                                      level: widget.level(asset),
-                                      compact: true,
-                                      showTitle: false,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            Text(
-                              dateText(asset['created_at']),
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                            if (width is num &&
-                                height is num &&
-                                width > 0 &&
-                                height > 0)
-                              Text(
-                                '$width × $height',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                          ],
+                      ),
+                      if (canBrowse) ...[
+                        IconButton(
+                          key: const Key('gallery-viewer-previous'),
+                          tooltip: g('上一张图片', 'Previous image', '前の画像'),
+                          onPressed: () => browse(-1),
+                          icon: const Icon(Icons.arrow_back, size: 18),
                         ),
-                        if (tags.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
+                        Text(
+                          '${index + 1} / ${widget.assets.length}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        IconButton(
+                          key: const Key('gallery-viewer-next'),
+                          tooltip: g('下一张图片', 'Next image', '次の画像'),
+                          onPressed: () => browse(1),
+                          icon: const Icon(Icons.arrow_forward, size: 18),
+                        ),
+                      ],
+                      IconButton(
+                        key: const Key('gallery-viewer-close'),
+                        focusNode: closeFocus,
+                        autofocus: true,
+                        tooltip: g(
+                          '关闭图片预览',
+                          'Close image preview',
+                          'プレビューを閉じる',
+                        ),
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    key: ValueKey(('gallery-scroll', asset['id'])),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ColoredBox(
+                          color: colors.surfaceContainerLowest,
+                          child: InteractiveViewer(
+                            key: ValueKey(asset['id']),
+                            minScale: 1,
+                            maxScale: 5,
+                            child: NativeGalleryImage(
+                              asset: asset,
+                              site: widget.site,
+                              cookie: widget.cookie,
+                              preview: false,
+                              height:
+                                  (MediaQuery.sizeOf(context).height *
+                                          (MediaQuery.sizeOf(context).width <
+                                                  720
+                                              ? .42
+                                              : .55))
+                                      .clamp(120, 580),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              for (final tag in tags)
-                                Chip(
-                                  label: Text(
-                                    tag,
+                              if (textOf(metadata, 'description').isNotEmpty)
+                                SelectableText(
+                                  textOf(metadata, 'description'),
+                                  style: const TextStyle(height: 1.7),
+                                ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (widget.likeButton != null &&
+                                      !widget.manage)
+                                    widget.likeButton!(asset),
+                                  TextButton(
+                                    onPressed: username.isEmpty
+                                        ? null
+                                        : () => widget.onProfile(asset),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        NativeGalleryAvatar(
+                                          asset: asset,
+                                          site: widget.site,
+                                          cookie: widget.cookie,
+                                          size: 22,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            username.isEmpty
+                                                ? g(
+                                                    '站点归档',
+                                                    'Site archive',
+                                                    'サイトアーカイブ',
+                                                  )
+                                                : galleryUploaderName(asset),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if ('${asset['owner_id'] ?? ''}'
+                                            .isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          NativeUserLevelBadge(
+                                            level: widget.level(asset),
+                                            compact: true,
+                                            showTitle: false,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    dateText(asset['created_at']),
                                     style: const TextStyle(fontSize: 11),
                                   ),
+                                  if (width is num &&
+                                      height is num &&
+                                      width > 0 &&
+                                      height > 0)
+                                    Text(
+                                      '$width × $height',
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                ],
+                              ),
+                              if (tags.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final tag in tags)
+                                      Chip(
+                                        label: Text(
+                                          tag,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                  ],
                                 ),
+                              ],
+                              const SizedBox(height: 16),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (widget.tools != null)
+                                    widget.tools!(asset),
+                                  if (widget.manage)
+                                    OutlinedButton.icon(
+                                      onPressed: () async {
+                                        final copied = await widget.onCopy(
+                                          asset,
+                                        );
+                                        if (mounted && copied) {
+                                          setState(
+                                            () => status = g(
+                                              'Markdown 已复制',
+                                              'Markdown copied',
+                                              'Markdown をコピーしました',
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(Icons.copy, size: 16),
+                                      label: const Text('Markdown'),
+                                    ),
+                                  OutlinedButton.icon(
+                                    onPressed: urls.isEmpty
+                                        ? null
+                                        : () => openSiteLink(
+                                            widget.site,
+                                            urls.first,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.open_in_new,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      g('打开原图', 'Open original', '元の画像を開く'),
+                                    ),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: downloading ? null : download,
+                                    icon: const Icon(Icons.download, size: 16),
+                                    label: Text(
+                                      downloading
+                                          ? g(
+                                              '正在下载…',
+                                              'Downloading…',
+                                              'ダウンロード中…',
+                                            )
+                                          : g('下载', 'Download', 'ダウンロード'),
+                                    ),
+                                  ),
+                                  if (widget.manage && widget.canDelete(asset))
+                                    TextButton.icon(
+                                      onPressed: () => widget.onDelete(asset),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 16,
+                                      ),
+                                      label: Text(g('删除', 'Delete', '削除')),
+                                    ),
+                                ],
+                              ),
+                              if (status.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: Text(status),
+                                ),
+                              if (widget.discussion != null &&
+                                  metadata['galleryListing'] != 'hidden')
+                                widget.discussion!(asset),
                             ],
                           ),
-                        ],
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (widget.manage)
-                              OutlinedButton.icon(
-                                onPressed: () async {
-                                  final copied = await widget.onCopy(asset);
-                                  if (mounted && copied) {
-                                    setState(
-                                      () => status = g(
-                                        'Markdown 已复制',
-                                        'Markdown copied',
-                                        'Markdown をコピーしました',
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.copy, size: 16),
-                                label: const Text('Markdown'),
-                              ),
-                            OutlinedButton.icon(
-                              onPressed: urls.isEmpty
-                                  ? null
-                                  : () => openSiteLink(widget.site, urls.first),
-                              icon: const Icon(Icons.open_in_new, size: 16),
-                              label: Text(
-                                g('打开原图', 'Open original', '元の画像を開く'),
-                              ),
-                            ),
-                            FilledButton.icon(
-                              onPressed: downloading ? null : download,
-                              icon: const Icon(Icons.download, size: 16),
-                              label: Text(
-                                downloading
-                                    ? g('正在下载…', 'Downloading…', 'ダウンロード中…')
-                                    : g('下载', 'Download', 'ダウンロード'),
-                              ),
-                            ),
-                            if (widget.manage && widget.canDelete(asset))
-                              TextButton.icon(
-                                onPressed: () => widget.onDelete(asset),
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                ),
-                                label: Text(g('删除', 'Delete', '削除')),
-                              ),
-                          ],
                         ),
-                        if (status.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: Text(status),
-                          ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

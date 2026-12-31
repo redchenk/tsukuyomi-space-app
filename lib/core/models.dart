@@ -275,7 +275,8 @@ class RoomProviderRefusal extends ApiFailure {
 }
 
 class ApiFailure implements Exception {
-  const ApiFailure(this.message, {this.status});
+  const ApiFailure(this.message, {this.status, this.code});
+  final String? code;
   final String message;
   final int? status;
   @override

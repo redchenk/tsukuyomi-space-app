@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tsukuyomi_space_app/core/models.dart';
 import 'package:tsukuyomi_space_app/core/site_client.dart';
@@ -57,6 +58,11 @@ void main() {
     '/room/settings',
     '/live2d',
     '/hub',
+    '/about',
+    '/picks',
+    '/mine',
+    '/pages',
+    '/online',
     '/stage',
     '/plaza',
     '/growth',
@@ -64,7 +70,14 @@ void main() {
     '/users/e2e-user',
     '/conversations',
     '/notifications',
+    '/drift',
+    '/design-system',
+    '/download',
+    '/apply',
+    '/privacy',
     '/wiki',
+    '/wiki?chapter=walk',
+    '/wiki?chapter=full',
     '/wiki/characters/yachiyo',
     '/wiki/terms/tsukuyomi',
     '/gallery',
@@ -72,6 +85,8 @@ void main() {
     '/pixel',
     '/friend-links',
     '/friend-links/apply',
+    '/fushi/connect',
+    '/fushi/astrbot/callback',
     '/reality',
     '/editor',
     '/attachments',
@@ -161,6 +176,19 @@ void main() {
                 isNull,
                 reason: '$path / $width / $language / $theme',
               );
+              final unresolved = tester
+                  .widgetList<Text>(find.byType(Text))
+                  .map((text) => text.data ?? '')
+                  .where(
+                    RegExp(
+                      r'^(?:(?:growth|guide|navigation|sourceUi|nativeUi)\.[a-zA-Z0-9_.]+|native[A-Z]\w+)\b',
+                    ).hasMatch,
+                  );
+              expect(
+                unresolved,
+                isEmpty,
+                reason: '$path / $width / $language contains untranslated keys',
+              );
               expect(
                 site.missing,
                 isEmpty,
@@ -235,6 +263,15 @@ void main() {
             } finally {
               await tester.pumpWidget(const SizedBox.shrink());
               room.dispose();
+              // Do not reuse a cached Future created in another test's fake
+              // clock. These pages load the bundled translations on entry.
+              for (final file in const [
+                'download-copy',
+                'app-releases',
+                'play-testing',
+              ]) {
+                rootBundle.evict('assets/site/$file.json');
+              }
             }
           }
         }, timeout: const Timeout(Duration(minutes: 3)));

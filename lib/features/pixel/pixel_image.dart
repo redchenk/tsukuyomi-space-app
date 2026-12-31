@@ -22,15 +22,21 @@ class PixelPainter extends CustomPainter {
       Paint()..color = pixelColor(snapshot.background),
     );
     final paint = Paint()..isAntiAlias = false;
+    final palette = snapshot.palette.map(pixelColor).toList();
     for (var i = 0; i < snapshot.pixels.length; i++) {
       final index = snapshot.pixels[i];
       if (index < 0 || index >= snapshot.palette.length) continue;
-      paint.color = pixelColor(snapshot.palette[index]);
+      paint.color = palette[index];
+      final x = i % snapshot.width;
+      final first = i, end = first - x + snapshot.width;
+      while (i + 1 < end && snapshot.pixels[i + 1] == index) {
+        i++;
+      }
       canvas.drawRect(
         Rect.fromLTWH(
-          (i % snapshot.width) * sx,
+          x * sx,
           (i ~/ snapshot.width) * sy,
-          sx,
+          (i - first + 1) * sx,
           sy,
         ),
         paint,

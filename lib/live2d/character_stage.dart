@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+import 'dart:math' as math;
+
+import '../features/room/room_display.dart';
+import '../features/site/site_icon.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -44,7 +48,18 @@ class CharacterStage extends StatefulWidget {
     this.world = const {},
     this.onWorld,
     this.onVoiceSettings,
+    this.display = const RoomDisplay(sky: 'auto', scene: 'site'),
+    this.rehearsalScale,
+    this.onLoadError,
+    this.inRoom = false,
+    this.chatWidth = 0,
   });
+  final RoomDisplay display;
+  final double? rehearsalScale;
+  final VoidCallback? onLoadError;
+  final bool inRoom;
+  final double chatWidth;
+  bool get animate => display.character == 'live' && loadNative;
   final VoiceService voice;
   final RoomAnimation? animation;
   final RoomSettings settings;
@@ -63,10 +78,10 @@ class CharacterStage extends StatefulWidget {
   final Future<Live2DModel> Function()? modelLoader;
   final Future<StudioRuntime> Function()? motionLoader;
   @override
-  State<CharacterStage> createState() => _CharacterStageState();
+  State<CharacterStage> createState() => CharacterStageState();
 }
 
-class _CharacterStageState extends State<CharacterStage>
+class CharacterStageState extends State<CharacterStage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   Live2DModel? get _model => _sceneController.model;
   final _captureKey = GlobalKey(), _fullCaptureKey = GlobalKey();
@@ -144,11 +159,11 @@ class _CharacterStageState extends State<CharacterStage>
     );
     widget.interacting?.addListener(_syncInteraction);
     _syncInteraction();
-    if (widget.loadNative) unawaited(_load());
+    if (widget.animate) unawaited(_load());
   }
 
   Future<void> _load({bool canvasFallback = false}) async {
-    if (!mounted) return;
+    if (!mounted || !widget.animate) return;
     final revision = ++_loadRevision;
     _updateScene(() => _failure = null);
     StudioRuntime? pendingRuntime;
@@ -205,6 +220,13 @@ class _CharacterStageState extends State<CharacterStage>
       pendingModel?.dispose();
       if (mounted && revision == _loadRevision) {
         _updateScene(() => _failure = e.toString());
+        if (widget.onLoadError != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && revision == _loadRevision && _failure != null) {
+              widget.onLoadError!();
+            }
+          });
+        }
       }
     }
   }
@@ -227,6 +249,7 @@ class _CharacterStageState extends State<CharacterStage>
         _visible &&
         _window?.minimized != true &&
         (_routeVisible || _fullscreen) &&
+        widget.animate &&
         !_paused &&
         _model != null;
   }
@@ -258,14 +281,25 @@ class _CharacterStageState extends State<CharacterStage>
       widget.interacting?.addListener(_syncInteraction);
       _syncInteraction();
     }
-    if (widget.loadNative && oldWidget.animation != widget.animation) {
-      unawaited(_load());
-    }
-    if (widget.loadNative &&
-        widget.modelLoader == null &&
-        (_textureLimit(oldWidget.settings) != _textureLimit(widget.settings) ||
-            oldWidget.settings.option('live2dRenderer', 'auto') !=
-                widget.settings.option('live2dRenderer', 'auto'))) {
+    if (oldWidget.animate && !widget.animate) {
+      _loadRevision++;
+      _boundAnimation?.detachStudio(_studioRuntime);
+      _boundAnimation = null;
+      _studioRuntime = null;
+      _animation.ready = false;
+      _sceneController.detach();
+      _failure = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.animate) widget.onReady?.call(false);
+      });
+    } else if (widget.animate &&
+        (!oldWidget.animate ||
+            oldWidget.animation != widget.animation ||
+            widget.modelLoader == null &&
+                (_textureLimit(oldWidget.settings) !=
+                        _textureLimit(widget.settings) ||
+                    oldWidget.settings.option('live2dRenderer', 'auto') !=
+                        widget.settings.option('live2dRenderer', 'auto')))) {
       unawaited(_load());
     }
     // The fullscreen route is outside this widget's subtree.
@@ -390,10 +424,299 @@ class _CharacterStageState extends State<CharacterStage>
     },
   );
 
+  Widget _displayCharacter() {
+    if (widget.display.character == 'off') return const SizedBox.expand();
+    if (widget.display.character == 'art' ||
+        (widget.inRoom && _model == null && _failure != null)) {
+      return Image.asset(
+        roomIllustration,
+        key: const Key('room-character-art'),
+        fit: BoxFit.contain,
+        cacheHeight: 1350,
+        semanticLabel: siteTranslate(context, '月见八千代'),
+      );
+    }
+    return _character();
+  }
+
+  /// Keep the viewport independent from both the draggable panel and the IME.
+  /// The model draws only in this bounded region, never the full backdrop.
+  Widget _roomScene(BoxConstraints box, RoomStyle p) {
+    final mobile = widget.mobile, display = widget.display;
+    final day = display.daylight(p.dark, clockDay: _day);
+    final w = box.maxWidth, h = box.maxHeight;
+    final side = mobile ? w : math.max(1.0, w - widget.chatWidth);
+    final center = mobile
+        ? w / 2
+        : display.right
+        ? w - side / 2
+        : side / 2;
+    final height = mobile ? math.min(h * .95, w * 1.42) : h * .825;
+    final width = mobile
+        ? math.min(w * 1.34, height * 1.06)
+        : math.min(height * 1.05, side * 1.04);
+    final top = mobile ? -height * .034 : h * .058;
+    final scene = display.effectiveScene(p.palette.season);
+    final sceneName =
+        '${siteTranslate(context, roomSceneNames[scene] ?? '和室')} · ${siteTranslate(context, day ? '白昼' : '月夜')}';
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          key: const Key('room-backdrop'),
+          child: Image.asset(
+            display.image(p.palette.season, day),
+            gaplessPlayback: true,
+            cacheHeight: (h * MediaQuery.devicePixelRatioOf(context))
+                .ceil()
+                .clamp(1, 1200),
+            fit: BoxFit.cover,
+            alignment: mobile ? const Alignment(0, -.45) : Alignment.center,
+            excludeFromSemantics: true,
+          ),
+        ),
+        Positioned(
+          left: center - width / 2,
+          top: top,
+          width: width,
+          height: height,
+          child: _fullscreen
+              ? const SizedBox.shrink()
+              : ClipRect(
+                  key: const Key('room-character-viewport'),
+                  child: RepaintBoundary(child: _displayCharacter()),
+                ),
+        ),
+        if (!mobile) ...[
+          Positioned(
+            top: 18,
+            left: display.right ? null : math.min(w * .044, 56),
+            right: display.right ? math.min(w * .044, 56) : null,
+            child: IconButton(
+              tooltip: sceneName,
+              style: IconButton.styleFrom(
+                backgroundColor: p.glass,
+                foregroundColor: p.ink,
+              ),
+              onPressed: _sceneInfo,
+              icon: SiteIcon(day ? 'sun' : 'moon', size: 18),
+            ),
+          ),
+          Positioned(
+            left: center - side * .45,
+            bottom: math.max(14, h * .05),
+            width: side * .9,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: OutlinedButton.icon(
+                  key: const Key('room-character-controls'),
+                  onPressed: showRoomControls,
+                  iconAlignment: IconAlignment.end,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: p.glass,
+                    foregroundColor: p.ink,
+                  ),
+                  icon: const SiteIcon('arrowUpRight', size: 15),
+                  label: const SiteText('月见八千代 · 角色与音乐'),
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (_model == null && _failure != null && display.character == 'live')
+          Positioned(
+            top: 12,
+            left: center - 85,
+            width: 170,
+            child: Center(
+              child: FilledButton.tonal(
+                key: const Key('live2d-retry'),
+                onPressed: _load,
+                child: const SiteText('重新加载角色'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void showScene() => _sceneInfo();
+  Future<void> showRoomControls() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      builder: (sheet) => AnimatedBuilder(
+        animation: _sceneRevision,
+        builder: (ctx, _) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SiteText(
+                '月见八千代 · 角色与音乐',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+              ),
+              const SizedBox(height: 14),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: math.max(
+                    485,
+                    math.min(MediaQuery.sizeOf(sheet).width - 32, 586),
+                  ),
+                  child: _toolbar(false),
+                ),
+              ),
+              ListTile(
+                leading: const SiteIcon('music'),
+                title: const SiteText('房间音乐'),
+                subtitle: Text(widget.musicTitle),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  widget.onMusic?.call();
+                },
+              ),
+              ListTile(
+                leading: const SiteIcon('activity'),
+                title: const SiteText('角色状态'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _diagnostics();
+                },
+              ),
+              ListTile(
+                leading: const SiteIcon('settings'),
+                title: const SiteText('房间与角色设置'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  widget.onSettings?.call();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> retryModel() => _load();
+  Future<void> saveStageImage() => _saveScreenshot(false);
+  Future<void> openStage() => _openFullscreen();
+  void showModelDiagnostics() => _diagnostics();
+  void toggleStageMotion() => _toggleMotion();
+  bool get paused => _paused;
+
+  Widget _rehearsal(BoxConstraints box, RoomStyle palette) {
+    final day = widget.display.daylight(palette.dark, clockDay: _day);
+    final mobile = widget.mobile,
+        compact = MediaQuery.sizeOf(context).width <= 1024;
+    final dx = mobile
+        ? -.22
+        : compact
+        ? -.06
+        : -.03;
+    // Native Cubism bounds include less transparent padding above the hair
+    // than the web viewport. Leave space for motion and pin zoom near the eyes.
+    final top = mobile
+        ? .016
+        : compact
+        ? .023
+        : -.012;
+    final bottom = mobile
+        ? -.354
+        : compact
+        ? .046
+        : .088;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: const Color(0xff25304c),
+            child: RepaintBoundary(
+              key: const Key('studio-backdrop'),
+              child: Image.asset(
+                widget.display.image(palette.palette.season, day),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+                cacheHeight:
+                    (box.maxHeight * MediaQuery.devicePixelRatioOf(context))
+                        .ceil()
+                        .clamp(1, 1800),
+                errorBuilder: (_, _, _) => const Center(
+                  child: SiteText(
+                    '场景暂时无法加载',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x6e101328),
+                  Color(0x00101328),
+                  Color(0x000b132b),
+                  Color(0x990b132b),
+                ],
+                stops: [0, .26, .70, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            top: top * box.maxHeight,
+            bottom: bottom * box.maxHeight,
+            left: dx * box.maxWidth,
+            right: dx * box.maxWidth,
+            child: Transform.scale(
+              scale: widget.rehearsalScale!,
+              alignment: const Alignment(0, -.77),
+              child: _fullscreen
+                  ? const SizedBox.shrink()
+                  : RepaintBoundary(
+                      key: const Key('studio-character'),
+                      child:
+                          _model == null &&
+                              (_failure != null || !widget.loadNative)
+                          ? Image.asset(
+                              roomPortrait,
+                              fit: BoxFit.contain,
+                              semanticLabel: siteTranslate(context, '月见八千代'),
+                            )
+                          : _displayCharacter(),
+                    ),
+            ),
+          ),
+          if (_model == null && _failure == null && widget.loadNative)
+            Center(
+              child: Semantics(
+                label: siteTranslate(context, '正在加载角色…'),
+                child: const CircularProgressIndicator(color: Colors.white),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _scene({bool expanded = false}) => LayoutBuilder(
     builder: (context, box) {
       final mobile = widget.mobile && !expanded;
       final p = RoomStyle(context);
+      if (widget.inRoom && !expanded) return _roomScene(box, p);
+      if (widget.rehearsalScale != null && !expanded) return _rehearsal(box, p);
+      final day = widget.display.daylight(p.dark, clockDay: _day);
       return ClipRRect(
         borderRadius: BorderRadius.circular(mobile || expanded ? 0 : 21),
         child: Stack(
@@ -402,7 +725,7 @@ class _CharacterStageState extends State<CharacterStage>
             RepaintBoundary(
               key: const Key('room-backdrop'),
               child: Image.asset(
-                SeasonalArt(p.palette.season).room(_day),
+                widget.display.image(p.palette.season, day),
                 gaplessPlayback: true,
                 cacheHeight:
                     (box.maxHeight * MediaQuery.devicePixelRatioOf(context))
@@ -432,7 +755,7 @@ class _CharacterStageState extends State<CharacterStage>
                   ? const SizedBox.shrink()
                   : ClipRect(
                       key: const Key('room-character-viewport'),
-                      child: RepaintBoundary(child: _character()),
+                      child: RepaintBoundary(child: _displayCharacter()),
                     ),
             ),
             if (!mobile) ...[
@@ -594,14 +917,14 @@ class _CharacterStageState extends State<CharacterStage>
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                         ),
                         icon: Icon(
-                          _day ? CupertinoIcons.sun_max : CupertinoIcons.moon,
+                          day ? CupertinoIcons.sun_max : CupertinoIcons.moon,
                           size: 16,
                         ),
                         label: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '${siteTranslate(context, const {SiteSeason.spring: '樱花', SiteSeason.summer: '夏日', SiteSeason.autumn: '红叶', SiteSeason.winter: '冬雪'}[p.palette.season]!)} · ${siteTranslate(context, _day ? '白昼' : '月夜')}',
+                              '${siteTranslate(context, const {SiteSeason.spring: '樱花', SiteSeason.summer: '夏日', SiteSeason.autumn: '红叶', SiteSeason.winter: '冬雪'}[p.palette.season]!)} · ${siteTranslate(context, day ? '白昼' : '月夜')}',
                               style: const TextStyle(fontSize: 12),
                             ),
                             const SizedBox(width: 8),

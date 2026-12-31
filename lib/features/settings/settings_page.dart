@@ -26,6 +26,9 @@ import 'model_runtime_panel.dart';
 import '../../core/room_archive.dart';
 import '../../core/voice_service.dart';
 import '../room/room_controller.dart';
+import '../site/edition_widgets.dart';
+import '../site/site_icon.dart';
+import 'room_scene_picker.dart';
 import '../room/deepseek_tariff.dart';
 import '../room/room_style.dart';
 import '../room/room_navigation.dart';
@@ -33,6 +36,7 @@ import '../room/room_search.dart';
 import '../room/room_diary_panel.dart';
 import '../site/site_widgets.dart';
 import '../site/site_navigation.dart';
+import '../site/site_mobile_navigation.dart';
 import '../site/login_dialog.dart';
 import 'room_memory_manager.dart';
 import 'official_tts_panel.dart';
@@ -58,12 +62,13 @@ class RoomSettingsPage extends StatefulWidget {
     required this.controller,
     this.initialSection = 'overview',
     this.guidedSetup = false,
+    this.resumeSiteSetup = false,
     this.onTheme,
   });
   final RoomController controller;
   final VoidCallback? onTheme;
   final String initialSection;
-  final bool guidedSetup;
+  final bool guidedSetup, resumeSiteSetup;
   @override
   State<RoomSettingsPage> createState() => _RoomSettingsPageState();
 }
@@ -97,6 +102,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
     ('knowledge', 'dialogue', '角色卡与世界书', 'SillyTavern 导入 导出 场景 剧透'),
     ('knowledge', 'knowledge', '知识条目与站内资料', 'RAG 知识库 教程 百科'),
     ('memory', '', '记忆检索与管理', 'Mem0 记忆 来源 同步 删除 编辑'),
+    ('model', '', '房间场景与角色显示', '和室 春樱 夏夜 秋枫 冬雪 快捷话题 夜晚 光线 开场 立绘 风景 字号 透明度 房间'),
     ('model', '', '角色大小与位置', '布局 缩放 外观 浮窗'),
     ('diary', '', '日记同步与存档', '备份 导入 导出 人设 好感度'),
     ('mcp', 'mcpEndpoint', 'MCP 工具与权限', 'MiniMax 搜索 鉴权 白名单 密钥 端点'),
@@ -285,6 +291,13 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
     _restore();
     _catalogOwner = c.scope;
     c.addListener(_controllerChanged);
+    if (guided && widget.resumeSiteSetup) {
+      setupStep = 2;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !guided || setupStep != 2) return;
+        unawaited(_run(_connectOfficial));
+      });
+    }
   }
 
   Future<void> _go(String path) async {
@@ -1710,6 +1723,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
     children: [
       Text('$title  ${(options[key] as num? ?? fallback).round()}'),
       Slider(
+        key: ValueKey('model-slider-$key'),
         value: (options[key] as num? ?? fallback).toDouble().clamp(min, max),
         min: min,
         max: max,
@@ -1720,6 +1734,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
   Widget _model() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      _picker(detail: true),
       _selectOption('live2dRenderer', siteTr(context, 'nativeLive2dRenderer'), {
         'auto': siteTr(context, 'nativeLive2dRendererAuto'),
         'canvas': siteTr(context, 'nativeLive2dRendererCanvas'),
@@ -2125,14 +2140,23 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
     'mcp' => _mcp(),
     _ => _debug(),
   };
-  Widget _nav() => SiteCard(
-    padding: const EdgeInsets.all(12),
+  Widget _nav() => Padding(
+    padding: EdgeInsets.zero,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          selectedColor: RoomStyle(context).accent,
+          selectedTileColor: RoomStyle(context).soft,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           leading: const Icon(CupertinoIcons.square_grid_2x2, size: 18),
-          title: const SiteText('全部设置'),
+          title: const SiteText(
+            '全部设置',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
           selected: section == 'overview',
           onTap: () => _select('overview'),
         ),
@@ -2155,7 +2179,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
               shape: const StadiumBorder(),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12),
               leading: Icon(e.value.$2, size: 18),
-              title: SiteText(e.value.$1, style: const TextStyle(fontSize: 12)),
+              title: SiteText(e.value.$1, style: const TextStyle(fontSize: 14)),
               onTap: () => _select(e.key),
             ),
         ],
@@ -2249,79 +2273,177 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
       ),
     ],
   );
-  Widget _overview() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      for (final group in ['基础与陪伴', '房间个性化', '进阶功能']) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 12, 4, 7),
-          child: SiteText(
-            group,
-            style: TextStyle(fontSize: 11, color: RoomStyle(context).muted),
-          ),
-        ),
-        SiteCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (final item in roomSections.entries.where(
-                (item) => item.value.$3 == group,
-              ))
-                ListTile(
-                  key: Key('settings-category-${item.key}'),
-                  visualDensity: const VisualDensity(vertical: -2),
-                  minVerticalPadding: 6,
-                  leading: Icon(
-                    item.value.$2,
-                    size: 21,
-                    color: RoomStyle(context).accent,
-                  ),
-                  title: SiteText(
-                    item.value.$1,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+  Widget _picker({bool detail = false}) => RoomScenePicker(
+    display: c.display,
+    pose: options,
+    detail: detail,
+    enter: () => _leave(returnToRoom: true),
+    customize: () => _select('model'),
+  );
+
+  Widget _overview() {
+    final p = RoomStyle(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _picker(),
+        const SizedBox(height: 26),
+        LayoutBuilder(
+          builder: (ctx, box) {
+            final two =
+                box.maxWidth >= 640 &&
+                MediaQuery.textScalerOf(ctx).scale(14) < 20;
+            const gap = 40.0;
+            final width = two ? (box.maxWidth - gap) / 2 : box.maxWidth;
+            return Wrap(
+              spacing: gap,
+              children: [
+                for (final item in roomSections.entries)
+                  Container(
+                    width: width,
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: p.line)),
+                    ),
+                    child: ListTile(
+                      key: Key('settings-category-${item.key}'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 5),
+                      minTileHeight: 86,
+                      minVerticalPadding: 14,
+                      leading: Icon(item.value.$2, size: 21, color: p.muted),
+                      title: SiteText(
+                        item.value.$1,
+                        style: TextStyle(
+                          color: p.ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: SiteText(
+                          sectionHints[item.key]!,
+                          style: TextStyle(color: p.muted, fontSize: 13),
+                        ),
+                      ),
+                      trailing: _sectionDirty(item.key)
+                          ? Icon(
+                              CupertinoIcons.circle_fill,
+                              size: 7,
+                              color: p.accent,
+                            )
+                          : const SiteIcon('chevronRight', size: 16),
+                      onTap: () => _select(item.key),
                     ),
                   ),
-                  subtitle: SiteText(
-                    sectionHints[item.key]!,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: RoomStyle(context).muted,
-                    ),
-                  ),
-                  trailing: _sectionDirty(item.key)
-                      ? Icon(
-                          CupertinoIcons.circle_fill,
-                          size: 7,
-                          color: RoomStyle(context).accent,
-                        )
-                      : const Icon(CupertinoIcons.chevron_right, size: 14),
-                  onTap: () => _select(item.key),
-                ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
+        const SizedBox(height: 12),
+        if (MediaQuery.sizeOf(context).width <=
+            860 * MediaQuery.textScalerOf(context).scale(14) / 14)
+          TextButton.icon(
+            onPressed: () {
+              _select('llm');
+              setState(() {
+                guided = true;
+                setupStep = 1;
+              });
+            },
+            icon: const Icon(CupertinoIcons.sparkles, size: 16),
+            label: const SiteText('查看配置指引'),
+          ),
       ],
-      const SizedBox(height: 12),
-      TextButton.icon(
-        onPressed: () {
-          _select('llm');
-          setState(() {
-            guided = true;
-            setupStep = 1;
-          });
-        },
-        icon: const Icon(CupertinoIcons.sparkles, size: 16),
-        label: const SiteText('查看配置指引'),
+    );
+  }
+
+  Widget _findSettings(bool mobile) => Row(
+    children: [
+      if (mobile && section != 'overview') ...[
+        TextButton.icon(
+          onPressed: () => _select('overview'),
+          style: TextButton.styleFrom(
+            minimumSize: Size.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+          ),
+          icon: const SiteIcon('chevronLeft', size: 15),
+          label: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * .26,
+            ),
+            child: const SiteText('全部设置', style: TextStyle(fontSize: 12)),
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
+      Expanded(
+        child: TextField(
+          key: const Key('room-settings-search'),
+          controller: searchInput,
+          onChanged: (value) => setState(() => search = value),
+          style: const TextStyle(fontSize: 13),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 13,
+            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(28)),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(28),
+              borderSide: BorderSide(color: RoomStyle(context).line),
+            ),
+            filled: true,
+            fillColor: RoomStyle(context).surface,
+            prefixIcon: const Icon(CupertinoIcons.search, size: 17),
+            hintText: siteTranslate(
+              context,
+              MediaQuery.sizeOf(context).width < 768
+                  ? '搜索设置'
+                  : '搜索设置，例如 Fish、世界书',
+            ),
+            suffixIcon: search.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: siteTranslate(context, '清除搜索'),
+                    onPressed: () {
+                      searchInput.clear();
+                      setState(() => search = '');
+                    },
+                    icon: const Icon(
+                      CupertinoIcons.xmark_circle_fill,
+                      size: 16,
+                    ),
+                  ),
+          ),
+        ),
       ),
     ],
+  );
+
+  Widget _heading() => EditionHeading(
+    '房间设置',
+    'ROOM SETTINGS',
+    reverse: true,
+    actions: Tooltip(
+      message: siteTranslate(context, '返回房间'),
+      child: OutlinedButton.icon(
+        onPressed: busy ? null : () => _leave(returnToRoom: true),
+        style: OutlinedButton.styleFrom(
+          side: BorderSide(color: RoomStyle(context).line),
+        ),
+        icon: const SiteIcon('arrowLeft', size: 16),
+        label: const SiteText('返回房间'),
+      ),
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     final p = RoomStyle(context);
     final current = roomSections[section];
+    // Scaffold consumes the bottom inset before laying out its child.
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final results = searchEntries
         .where(
           (item) =>
@@ -2354,330 +2476,321 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
                   final mobile =
                       box.maxWidth <=
                       860 * MediaQuery.textScalerOf(context).scale(14) / 14;
-                  return Column(
-                    children: [
-                      SizedBox(
-                        height: 60,
-                        child: RoomNavigation(
-                          title: '房间设置',
-                          mobile: mobile,
-                          width: box.maxWidth,
-                          accountLabel: c.sessionExpired
-                              ? '重新登录'
-                              : c.account?.displayName ?? '登录',
-                          onAccount: () {
-                            if (c.account != null && !c.sessionExpired) {
-                              unawaited(_go('/user'));
-                            } else {
-                              unawaited(showSiteLogin(context, c));
-                            }
-                          },
-                          onSearch: () => showRoomSearch(context, c, _go),
-                          onSettings: () => _select('overview'),
-                          onTheme: widget.onTheme,
-                          onGo: _go,
-                        ),
-                      ),
-                      if (!guided)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
+                  final edge = editionEdge(box.maxWidth),
+                      sideGap = (box.maxWidth * .036).clamp(24.0, 46.0);
+                  final dock =
+                      box.maxWidth < 768 &&
+                      section == 'overview' &&
+                      !guided &&
+                      !dirty &&
+                      !keyboardOpen;
+                  return SiteDockViewport(
+                    dock: dock
+                        ? SiteMobileDock(
+                            path: '/room/settings',
+                            onGo: _go,
+                            controller: c,
+                            onTheme: widget.onTheme,
+                          )
+                        : null,
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: box.maxWidth < 768 ? 58 : 72,
+                          child: RoomNavigation(
+                            title: '房间设置',
+                            mobile: mobile,
+                            width: box.maxWidth,
+                            accountLabel: c.sessionExpired
+                                ? '重新登录'
+                                : c.account?.displayName ?? '登录',
+                            onAccount: () {
+                              if (c.account != null && !c.sessionExpired) {
+                                unawaited(_go('/user'));
+                              } else {
+                                unawaited(showSiteLogin(context, c));
+                              }
+                            },
+                            onSearch: () => showRoomSearch(context, c, _go),
+                            onSettings: () => _select('overview'),
+                            onTheme: widget.onTheme,
+                            onGo: _go,
                           ),
-                          child: Row(
-                            children: [
-                              IconButton(
-                                tooltip: siteTranslate(context, '返回房间'),
-                                onPressed: busy
-                                    ? null
-                                    : () => _leave(returnToRoom: true),
-                                icon: const Icon(
-                                  CupertinoIcons.arrow_left,
-                                  size: 18,
-                                ),
-                              ),
-                              if (section != 'overview') ...[
-                                TextButton(
-                                  onPressed: () => _select('overview'),
-                                  style: TextButton.styleFrom(
-                                    minimumSize: Size.zero,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 12,
+                        ),
+                        if (busy) const LinearProgressIndicator(minHeight: 2),
+                        if (!guided && !mobile && box.maxHeight > 590)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(edge, 38, edge, 0),
+                            child: _heading(),
+                          ),
+                        if (!guided && mobile && section != 'overview')
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(edge, 8, edge, 8),
+                            child: _findSettings(true),
+                          ),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: edge),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (!mobile && !guided) ...[
+                                  SizedBox(
+                                    width: 214,
+                                    child: Column(
+                                      children: [
+                                        _findSettings(false),
+                                        const SizedBox(height: 12),
+                                        Expanded(
+                                          child: SingleChildScrollView(
+                                            primary: false,
+                                            child: _nav(),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  child: const SiteText(
-                                    '全部设置',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Expanded(
-                                child: TextField(
-                                  controller: searchInput,
-                                  onChanged: (value) =>
-                                      setState(() => search = value),
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    prefixIcon: const Icon(
-                                      CupertinoIcons.search,
-                                      size: 18,
+                                  SizedBox(width: sideGap),
+                                ],
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    controller: scroll,
+                                    padding: EdgeInsets.only(
+                                      bottom: dock ? 96 : 32,
                                     ),
-                                    hintText: siteTranslate(
-                                      context,
-                                      '搜索设置，例如 Fish、世界书',
-                                    ),
-                                    suffixIcon: search.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            tooltip: siteTranslate(
-                                              context,
-                                              '清除搜索',
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (!guided &&
+                                            mobile &&
+                                            section == 'overview') ...[
+                                          const SizedBox(height: 22),
+                                          _heading(),
+                                          _findSettings(true),
+                                          const SizedBox(height: 18),
+                                        ],
+                                        if (!guided &&
+                                            !mobile &&
+                                            box.maxHeight <= 590)
+                                          _heading(),
+                                        if (guided) const SizedBox(height: 16),
+                                        if (notice.isNotEmpty)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 12,
                                             ),
-                                            onPressed: () {
-                                              searchInput.clear();
-                                              setState(() => search = '');
-                                            },
-                                            icon: const Icon(
-                                              CupertinoIcons.xmark_circle_fill,
-                                              size: 16,
+                                            child: Semantics(
+                                              liveRegion: true,
+                                              child: Text(
+                                                notice,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: p.accent,
+                                                ),
+                                              ),
                                             ),
                                           ),
+                                        if (search.trim().isNotEmpty)
+                                          SiteCard(
+                                            padding: EdgeInsets.zero,
+                                            child: Column(
+                                              children: [
+                                                if (results.isEmpty)
+                                                  const Padding(
+                                                    padding: EdgeInsets.all(20),
+                                                    child: SiteText(
+                                                      '没有匹配的设置，试试“语音”或“密钥”。',
+                                                    ),
+                                                  ),
+                                                for (final item in results)
+                                                  ListTile(
+                                                    title: SiteText(item.$3),
+                                                    subtitle: SiteText(
+                                                      roomSections[item.$1]!.$1,
+                                                    ),
+                                                    trailing: const Icon(
+                                                      CupertinoIcons
+                                                          .chevron_right,
+                                                      size: 16,
+                                                    ),
+                                                    onTap: () =>
+                                                        _openResult(item),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        if (section == 'overview' &&
+                                            search.trim().isEmpty)
+                                          _overview(),
+                                        if (guided) ...[
+                                          const SiteText(
+                                            '第一次聊天，跟着这三步就好',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: () =>
+                                                _select('overview'),
+                                            child: const SiteText('查看全部设置'),
+                                          ),
+                                        ],
+                                        if (section != 'overview' &&
+                                            current != null)
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 16,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  current.$2,
+                                                  color: p.accent,
+                                                  size: 22,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: SiteText(
+                                                    current.$1,
+                                                    style: const TextStyle(
+                                                      fontSize: 22,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        // Mounted categories retain their child editors while switching.
+                                        for (final id in roomSections.keys)
+                                          if (visited.contains(id))
+                                            Offstage(
+                                              offstage: section != id,
+                                              child: TickerMode(
+                                                enabled: section == id,
+                                                child: SiteCard(
+                                                  key: ValueKey(
+                                                    'settings-content-$id',
+                                                  ),
+                                                  padding: EdgeInsets.all(
+                                                    mobile ? 18 : 28,
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      if (id == 'memory')
+                                                        RoomMemorySourcePanel(
+                                                          controller: c,
+                                                        ),
+                                                      _content(id),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        if (!guided)
+                                          ExpansionTile(
+                                            title: const SiteText(
+                                              '当前配置与数据存储',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                            children: [_summary()],
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      if (busy) const LinearProgressIndicator(minHeight: 2),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          controller: scroll,
-                          padding: EdgeInsets.fromLTRB(
-                            mobile ? 14 : 32,
-                            8,
-                            mobile ? 14 : 32,
-                            32,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (!mobile && !guided) ...[
-                                SizedBox(width: 204, child: _nav()),
-                                const SizedBox(width: 24),
-                              ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (notice.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 12,
-                                        ),
+                        if (guided || section != 'overview' || dirty)
+                          Container(
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              border: Border(top: BorderSide(color: p.line)),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            child: guided
+                                ? _setupFooter()
+                                : Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 2,
                                         child: Semantics(
                                           liveRegion: true,
-                                          child: Text(
-                                            notice,
+                                          child: SiteText(
+                                            dirty ? '未保存' : '已保存',
                                             style: TextStyle(
                                               fontSize: 12,
-                                              color: p.accent,
+                                              color: p.muted,
                                             ),
                                           ),
                                         ),
                                       ),
-                                    if (search.trim().isNotEmpty)
-                                      SiteCard(
-                                        padding: EdgeInsets.zero,
-                                        child: Column(
-                                          children: [
-                                            if (results.isEmpty)
-                                              const Padding(
-                                                padding: EdgeInsets.all(20),
-                                                child: SiteText(
-                                                  '没有匹配的设置，试试“语音”或“密钥”。',
-                                                ),
-                                              ),
-                                            for (final item in results)
-                                              ListTile(
-                                                title: SiteText(item.$3),
-                                                subtitle: SiteText(
-                                                  roomSections[item.$1]!.$1,
-                                                ),
-                                                trailing: const Icon(
-                                                  CupertinoIcons.chevron_right,
-                                                  size: 16,
-                                                ),
-                                                onTap: () => _openResult(item),
-                                              ),
-                                          ],
+                                      Flexible(
+                                        flex: 2,
+                                        child: TextButton(
+                                          onPressed: !dirty || busy
+                                              ? null
+                                              : () async {
+                                                  if (await roomConfirm(
+                                                    context,
+                                                    '放弃尚未保存的修改？',
+                                                    '已保存的记忆、日记与人设不会撤销。',
+                                                  )) {
+                                                    setState(_restore);
+                                                  }
+                                                },
+                                          style: TextButton.styleFrom(
+                                            minimumSize: Size.zero,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 12,
+                                            ),
+                                          ),
+                                          child: const SiteText(
+                                            '撤销',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
                                         ),
                                       ),
-                                    if (section == 'overview' &&
-                                        search.trim().isEmpty)
-                                      _overview(),
-                                    if (guided) ...[
-                                      const SiteText(
-                                        '第一次聊天，跟着这三步就好',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        flex: 4,
+                                        child: FilledButton(
+                                          onPressed: !dirty || busy
+                                              ? null
+                                              : () => _run(() async {
+                                                  await _save();
+                                                }),
+                                          style: FilledButton.styleFrom(
+                                            minimumSize: Size.zero,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 12,
+                                            ),
+                                          ),
+                                          child: SiteText(
+                                            busy ? '保存中…' : '保存修改',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      TextButton(
-                                        onPressed: () => _select('overview'),
-                                        child: const SiteText('查看全部设置'),
                                       ),
                                     ],
-                                    if (section != 'overview' &&
-                                        current != null)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 16,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              current.$2,
-                                              color: p.accent,
-                                              size: 22,
-                                            ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: SiteText(
-                                                current.$1,
-                                                style: const TextStyle(
-                                                  fontSize: 22,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    // Mounted categories retain their child editors while switching.
-                                    for (final id in roomSections.keys)
-                                      if (visited.contains(id))
-                                        Offstage(
-                                          offstage: section != id,
-                                          child: TickerMode(
-                                            enabled: section == id,
-                                            child: SiteCard(
-                                              key: ValueKey(
-                                                'settings-content-$id',
-                                              ),
-                                              padding: EdgeInsets.all(
-                                                mobile ? 18 : 28,
-                                              ),
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  if (id == 'memory')
-                                                    RoomMemorySourcePanel(
-                                                      controller: c,
-                                                    ),
-                                                  _content(id),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    if (!guided)
-                                      ExpansionTile(
-                                        title: const SiteText(
-                                          '当前配置与数据存储',
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                        children: [_summary()],
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                                  ),
                           ),
-                        ),
-                      ),
-                      if (guided || section != 'overview' || dirty)
-                        Container(
-                          decoration: BoxDecoration(
-                            color: p.surface,
-                            border: Border(top: BorderSide(color: p.line)),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          child: guided
-                              ? _setupFooter()
-                              : Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 2,
-                                      child: Semantics(
-                                        liveRegion: true,
-                                        child: SiteText(
-                                          dirty ? '未保存' : '已保存',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: p.muted,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Flexible(
-                                      flex: 2,
-                                      child: TextButton(
-                                        onPressed: !dirty || busy
-                                            ? null
-                                            : () async {
-                                                if (await roomConfirm(
-                                                  context,
-                                                  '放弃尚未保存的修改？',
-                                                  '已保存的记忆、日记与人设不会撤销。',
-                                                )) {
-                                                  setState(_restore);
-                                                }
-                                              },
-                                        style: TextButton.styleFrom(
-                                          minimumSize: Size.zero,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 12,
-                                          ),
-                                        ),
-                                        child: const SiteText(
-                                          '撤销',
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      flex: 4,
-                                      child: FilledButton(
-                                        onPressed: !dirty || busy
-                                            ? null
-                                            : () => _run(() async {
-                                                await _save();
-                                              }),
-                                        style: FilledButton.styleFrom(
-                                          minimumSize: Size.zero,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 12,
-                                          ),
-                                        ),
-                                        child: SiteText(
-                                          busy ? '保存中…' : '保存修改',
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                    ],
+                      ],
+                    ),
                   );
                 },
               ),

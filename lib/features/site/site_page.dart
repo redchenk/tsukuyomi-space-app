@@ -11,20 +11,36 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/models.dart';
 import '../../core/site_client.dart';
 import '../../core/site_repository.dart';
+import '../../core/article_categories.dart';
 import '../room/room_controller.dart';
 import '../room/room_style.dart';
 import '../settings/settings_dialog.dart';
 import 'login_dialog.dart';
 import 'site_message_anchor.dart';
 import 'site_notification.dart';
+import 'account_frame.dart';
 import 'site_chrome.dart';
 import 'site_share_actions.dart';
+import 'site_social_share.dart';
 import 'site_widgets.dart';
 import 'native_site_shell.dart';
 import 'site_navigation.dart';
 import 'native_gallery_details.dart';
 import 'plaza_copy.dart';
-import 'plaza_composer.dart';
+import 'edition_widgets.dart';
+import 'edition_actions.dart';
+import 'edition_content.dart';
+import 'edition_journal.dart';
+import 'stage_discovery.dart';
+import 'native_rich_text.dart';
+import 'native_article_document.dart';
+import 'edition_reader.dart';
+import 'reader_photo.dart';
+import 'site_icon.dart';
+import '../../core/site_theme.dart';
+import 'plaza_publication.dart';
+import 'plaza_feed.dart';
+import 'edition_topics.dart';
 import 'plaza_social_text.dart';
 import '../../core/site_routes.dart';
 
@@ -44,6 +60,14 @@ class SitePage extends StatefulWidget {
 
 class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   late final SiteRepository repo;
+  late final _categoryWatch = ArticleCategoryWatch((items) {
+    if (!mounted || route != '/stage') return;
+    setState(() => _extra['categories'] = items);
+    if (_category.isNotEmpty &&
+        !items.any((item) => item['name'] == _category)) {
+      _filterFeed(category: '');
+    }
+  });
   late final SiteShareActions _shares;
   late final NativePublicUserLevels _levels;
   final _search = TextEditingController(), _composer = TextEditingController();
@@ -61,8 +85,28 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       _sort = 'latest',
       _tab = '会话';
   bool _loading = true, _working = false, _copying = false;
+  String _inboxScope = 'all';
+  bool get _filteredInbox => route == '/notifications' && _inboxScope != 'all';
   bool _notificationBusy = false, _stageMoreFailed = false;
+  late PlazaReactions _reactions;
+  final _plazaDraft = PlazaPostDraft();
+  final _published = PublishedTopics();
+  final _threadLoading = <String>{},
+      _threadLoaded = <String>{},
+      _expandedTags = <String>{};
+  final _threadCursor = <String, String>{}, _threadError = <String, String>{};
+  String _tag = '';
+  int _topicsRevision = 0;
+  bool _composing = false;
+  bool get _paged => route == '/plaza' && _payload['paged'] == true;
+  bool get _personalWall =>
+      route == '/plaza' && const ['mine', 'saved'].contains(_sort);
+  bool get _signed => c.account != null && !c.sessionExpired;
+  PlazaReactions _newReactions() => PlazaReactions(EditionSession(c), () {
+    if (mounted) setState(() {});
+  });
   int _stageStart = 1;
+  bool _stageOnline = false;
   String tr(String zh, String en, String ja) =>
       switch (SiteLocaleScope.maybeOf(context)?.language) {
         'en' => en,
@@ -72,6 +116,11 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   int _page = 1, _request = 0, _writeRevision = 0;
   Timer? _debounce, _readingTimer;
   final _visibleReading = Stopwatch();
+  final _reader = GlobalKey<NativeRichTextState>();
+  final _comments = GlobalKey();
+  final _progress = ValueNotifier<double>(0);
+  ReadingType _type = readerDefaults;
+  bool _commentsIntent = false;
   String _readingToken = '';
   Duration _requiredReading = Duration.zero;
   bool _submittingRead = false, _routeVisible = false;
@@ -115,12 +164,16 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       canRecordGrowth: () => c.account != null && !c.sessionExpired,
     );
     _levels = NativePublicUserLevels(c);
+    _reactions = _newReactions();
     _scope = repo.scope;
     _pendingAnchor = SiteMessageAnchor.parse(
       route,
       Uri.parse(pagePath).fragment,
     );
     _applyRouteQuery();
+    _commentsIntent =
+        article && Uri.parse(pagePath).fragment == 'article-comments';
+    if (article) _restoreReadingType();
     if (Uri.parse(pagePath).queryParameters['tab'] == 'diary') _tab = '日记';
     c.addListener(_accountChanged);
     _restoreDraft();
@@ -138,6 +191,11 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         Uri.parse(pagePath).replace(fragment: '');
     _queueAnchor(Uri.parse(pagePath).fragment, stopScrolling: false);
     if (documentChanged) {
+      _published.clear();
+      _debounce?.cancel();
+      _composer.clear();
+      _plazaDraft.clear();
+      _tag = '';
       _resetReading();
       _request++;
       _writeRevision++;
@@ -149,6 +207,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       _expandedReplies.clear();
       _messageAnchorKeys.clear();
       _applyRouteQuery();
+      if (article) _restoreReadingType();
       _tab = Uri.parse(pagePath).queryParameters['tab'] == 'diary'
           ? '日记'
           : '会话';
@@ -164,6 +223,28 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     _search.text = (route == '/plaza' && (query['topic'] ?? '').isNotEmpty)
         ? '#${query['topic']}'
         : query['q'] ?? '';
+    if (route == '/plaza') {
+      _sort = plazaFilters.containsKey(query['sort'])
+          ? query['sort']!
+          : 'latest';
+      _category = plazaCategories.containsKey(query['category'])
+          ? query['category']!
+          : '';
+      _tag = query['tag'] ?? '';
+      _page = editionInt(query['page'], 1).clamp(1, 99999);
+      if (query['compose'] == '1' || (_personalWall && !_signed)) {
+        final path = pagePath;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && path == pagePath) {
+            if (!_signed) {
+              _go(editionLoginPath(path));
+            } else {
+              _composePlaza();
+            }
+          }
+        });
+      }
+    }
     if (route == '/stage') {
       _sort = const {'featured', 'daily'}.contains(query['sort'])
           ? query['sort']!
@@ -219,13 +300,26 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
 
   Future<void> _restoreDraft() async {
     final owner = repo.scope;
-    final value = await c.storage.draft(draftKey);
-    if (mounted && owner == repo.scope) _composer.text = value;
+    final key = draftKey;
+    final value = await c.storage.draft(key);
+    if (mounted &&
+        owner == repo.scope &&
+        key == draftKey &&
+        _composer.text.isEmpty) {
+      _composer.text = value;
+    }
   }
 
   void _accountChanged() {
     if (!mounted) return;
-    if (_scope != repo.scope) {
+    if (_scope != repo.scope || !_reactions.owner.current) {
+      _categoryWatch.reset();
+      _reactions.close();
+      _reactions = _newReactions();
+      _plazaDraft.clear();
+      _published.clear();
+      _debounce?.cancel();
+      if (_personalWall) _sort = 'latest';
       _resetReading();
       _scope = repo.scope;
       _request++;
@@ -234,6 +328,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       _payload = {};
       _extra = {};
       _notificationBusy = false;
+      _inboxScope = 'all';
       if (route == '/plaza') _page = 1;
       _cancelAnchor();
       _anchorDataReady = false;
@@ -251,11 +346,20 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
+    _categoryWatch.visible =
+        route == '/stage' &&
+        _routeVisible &&
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+            AppLifecycleState.resumed;
     _scheduleReading();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _categoryWatch.visible =
+        route == '/stage' &&
+        _routeVisible &&
+        state == AppLifecycleState.resumed;
     if (article && state != AppLifecycleState.resumed) {
       _articleHiddenAt ??= DateTime.now();
     }
@@ -280,11 +384,15 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     _request++;
     _writeRevision++;
     _debounce?.cancel();
+    _published.clear();
+    _reactions.close();
+    _categoryWatch.dispose();
     _readingTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     c.removeListener(_accountChanged);
     _search.dispose();
     _composer.dispose();
+    _progress.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -318,6 +426,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   void _queueAnchor(String fragment, {bool stopScrolling = true}) {
     _cancelAnchor(stopScrolling: stopScrolling);
     _fragmentOverride = fragment;
+    _commentsIntent = article && fragment == 'article-comments';
     _pendingAnchor = SiteMessageAnchor.parse(route, fragment);
     if (!stopScrolling) {
       final revision = _anchorRevision, owner = repo.scope;
@@ -333,6 +442,14 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
   }
 
   void _revealPendingAnchor() {
+    if (_commentsIntent && article && _anchorDataReady) {
+      _commentsIntent = false;
+      final revision = _anchorRevision;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && revision == _anchorRevision) _jumpToComments();
+      });
+      return;
+    }
     final anchor = _pendingAnchor;
     if (anchor == null || !_anchorDataReady || !mounted) return;
     final rows = route == '/plaza'
@@ -342,11 +459,21 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     // Consume the request once, including missing/deleted targets. A later
     // rebuild or a manual page change must not pull the reader back.
     _pendingAnchor = null;
-    if (location == null) return;
+    if (location == null) {
+      if (_paged &&
+          _payload['anchor_id'] != anchor.id &&
+          !_loading &&
+          _anchorRequest != anchor.id) {
+        _pendingAnchor = anchor;
+        _load();
+      }
+      return;
+    }
     setState(() {
-      if (route == '/plaza') _page = location.page;
+      if (route == '/plaza' && !_paged) _page = location.page;
       if (location.reply) _expandedReplies.add(location.rootId);
     });
+    if (location.reply && _paged) unawaited(_thread(location.rootId));
     final revision = _anchorRevision, owner = repo.scope, request = _request;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
@@ -361,7 +488,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       unawaited(
         Scrollable.ensureVisible(
           target,
-          alignment: .5,
+          alignment: article ? .5 : .25,
           duration: article || MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 240),
@@ -382,6 +509,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     }
   }
 
+  String? _anchorRequest;
   Future<void> _load({bool append = false}) async {
     if (!mounted || (append && (route != '/stage' || _loading))) return;
     final nextPage = append ? _page + 1 : _page;
@@ -393,6 +521,20 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         : '';
     _stageMoreFailed = false;
     final ticket = ++_request;
+    _anchorRequest = _pendingAnchor?.id;
+    if (route == '/plaza') {
+      _threadLoading.clear();
+      _threadLoaded.clear();
+      _threadCursor.clear();
+      _threadError.clear();
+      if (_personalWall && !_signed) {
+        setState(() {
+          _payload = {};
+          _loading = false;
+        });
+        return;
+      }
+    }
     setState(() {
       _loading = true;
       _error = '';
@@ -418,7 +560,14 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         path = '/api/articles/${Uri.encodeComponent(articleId)}';
       } else {
         path = switch (route) {
-          '/plaza' => '/api/messages',
+          '/plaza' => plazaPageUrl(
+            page: _page,
+            category: _category,
+            search: _search.text,
+            sort: _sort,
+            tag: _tag,
+            anchor: _anchorRequest,
+          ),
           '/growth' => '/api/growth/me',
           '/user' => '/api/user/profile',
           '/notifications' => _notificationPath(_page),
@@ -432,18 +581,24 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
             '/api/articles?limit=6&page=$nextPage&sort=$_sort$snapshotQuery&category=${Uri.encodeQueryComponent(_category)}&q=${Uri.encodeQueryComponent(_search.text)}',
         };
       }
-      if (_payload.isEmpty) {
+      if (_payload.isEmpty && !_personalWall && !_filteredInbox) {
         final saved = await repo.cached(path, private: privatePage);
         if (saved != null && mounted && ticket == _request) {
           setState(() {
-            _payload = saved.payload;
+            _payload = route == '/plaza'
+                ? normalizePlazaPage(saved.payload)
+                : saved.payload;
             _notice = saved.notice;
           });
         }
       }
-      final doc = await repo.read(path, private: privatePage);
+      final doc = _personalWall || _filteredInbox
+          ? SiteDocument(await EditionSession(c).request('GET', path))
+          : await repo.read(path, private: privatePage);
       if (!mounted || ticket != _request) return;
-      var payload = doc.payload;
+      var payload = route == '/plaza'
+          ? normalizePlazaPage(doc.payload)
+          : doc.payload;
       if (route == '/growth' && !doc.cached) {
         final claimed = await _claimGrowthInvite();
         if (!mounted || ticket != _request) return;
@@ -451,6 +606,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       }
       setState(() {
         if (route == '/stage') {
+          _stageOnline = !doc.cached;
           if (append) {
             final combined = {
               for (final a in [
@@ -468,7 +624,15 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               nextPage;
         }
         _payload = payload;
-        if (route == '/plaza') _anchorDataReady = true;
+        if (route == '/plaza') {
+          _anchorDataReady = true;
+          if (_paged) {
+            _page = editionInt(
+              mapOf(payload['pagination'])['page'],
+              nextPage,
+            ).clamp(1, 999999);
+          }
+        }
         if (route == '/notifications') {
           final page = mapOf(_payload['pagination'])['page'];
           if (page is num) _page = page.toInt().clamp(1, 0x7fffffff);
@@ -478,7 +642,8 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       });
       if (route == '/notifications' && !doc.cached) {
         final first = _notificationItems(_payload).firstOrNull;
-        if (_page == 1 &&
+        if (!_filteredInbox &&
+            _page == 1 &&
             first != null &&
             ModalRoute.of(context)?.isCurrent == true) {
           unawaited(SiteChromeScope.maybeOf(context)?.rememberInbox(first.id));
@@ -491,7 +656,10 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
           ),
         );
       }
-      if (route == '/plaza') _revealPendingAnchor();
+      if (route == '/plaza') {
+        unawaited(_reactions.hydrate(rowsOf(_payload['data'])));
+        _revealPendingAnchor();
+      }
       if (article && !doc.cached && _readingToken.isEmpty) {
         final api = repo.api;
         if (api is SiteClient && api.translatesContent(c.settings.siteUrl)) {
@@ -501,8 +669,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         }
       }
       final extras = <String, String>{
-        if ((article || route == '/plaza') && c.account != null)
-          'likedMessages': '/api/messages/liked',
+        if (article && _signed) 'likedMessages': '/api/messages/liked',
         if (article) 'comments': '/api/articles/$articleId/messages',
         if (article && c.account != null) ...{
           'bookmark': '/api/user/bookmarks/$articleId/status',
@@ -510,7 +677,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         },
         if (route == '/plaza') ...{
           'stats': '/api/stats',
-          'topics': '/api/messages/topics',
+          'topics': '/api/messages/topics?limit=8',
         },
         if (route == '/user') ...{
           'bookmarks': '/api/user/bookmarks',
@@ -522,13 +689,19 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       await Future.wait(
         extras.entries.map((entry) async {
           try {
-            final data = await repo.read(
-              entry.value,
-              private: route == '/user',
-            );
+            final personal =
+                route == '/user' ||
+                const {'likedMessages', 'like', 'bookmark'}.contains(entry.key);
+            final data = personal
+                ? SiteDocument(
+                    await EditionSession(c).request('GET', entry.value),
+                  )
+                : await repo.read(entry.value);
             if (mounted && ticket == _request) {
               setState(() {
-                _extra[entry.key] = data.data;
+                _extra[entry.key] = entry.key == 'categories'
+                    ? _categoryWatch.seed(repo.api, repo.site(), data.payload)
+                    : data.data;
                 if (entry.key == 'comments') _anchorDataReady = true;
                 if (data.notice.isNotEmpty) _notice = data.notice;
               });
@@ -662,7 +835,11 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         c.settings.siteUrl,
         'POST',
         '/api/articles/${Uri.encodeComponent(articleId)}/read',
-        {'token': _readingToken},
+        {
+          'token': _readingToken,
+          if (StageDiscovery.attribution(c, articleId) case final String token)
+            'discoveryToken': token,
+        },
       );
       if (!mounted || epoch != _readEpoch) return;
       final data = mapOf(result['data']);
@@ -849,13 +1026,21 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     _debounce?.cancel();
     if (route == '/plaza') {
       _cancelAnchor();
-      setState(() => _page = 1);
-      return;
+      setState(() {
+        _page = 1;
+        _tag = '';
+      });
+      if (!_paged) return;
     }
-    _debounce = Timer(const Duration(milliseconds: 450), () {
-      _page = 1;
-      _load();
-    });
+    _debounce = Timer(
+      Duration(
+        milliseconds: const ['/stage', '/plaza'].contains(route) ? 250 : 450,
+      ),
+      () {
+        _page = 1;
+        _load();
+      },
+    );
   }
 
   Widget _heading(
@@ -970,7 +1155,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               ? () {
                   if (route == '/plaza') _cancelAnchor();
                   _page--;
-                  if (route == '/plaza') {
+                  if (route == '/plaza' && !_paged) {
                     setState(() {});
                   } else {
                     _load();
@@ -1008,7 +1193,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
                         }
                         if (route == '/plaza') _cancelAnchor();
                         setState(() => _page = page);
-                        if (route != '/plaza') _load();
+                        if (route != '/plaza' || _paged) _load();
                       },
               ),
             ),
@@ -1021,7 +1206,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               ? () {
                   if (route == '/plaza') _cancelAnchor();
                   _page++;
-                  if (route == '/plaza') {
+                  if (route == '/plaza' && !_paged) {
                     setState(() {});
                   } else {
                     _load();
@@ -1169,156 +1354,212 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     },
   );
 
+  void _stageGo(String path) {
+    final target = Uri.parse(path);
+    if (target.path.startsWith('/articles/')) {
+      _go(
+        target
+            .replace(
+              queryParameters: {
+                ...target.queryParameters,
+                'from': _stageReturnPath,
+              },
+            )
+            .toString(),
+      );
+    } else {
+      _go(path);
+    }
+  }
+
+  void _filterFeed({String? category, String? sort, bool reset = false}) {
+    _debounce?.cancel();
+    if (reset) {
+      _category = '';
+      _search.clear();
+    }
+    if (category != null) _category = category;
+    if (sort != null) _sort = sort;
+    _page = 1;
+    _load();
+  }
+
   Widget _articles() {
     final rows = rowsOf(_payload['data']);
-    final pages = (mapOf(_payload['pagination'])['totalPages'] as num? ?? 1)
-        .toInt()
-        .clamp(1, 99999);
+    final pagination = mapOf(_payload['pagination']);
+    final pages = editionInt(pagination['totalPages'], 1).clamp(1, 99999);
+    final total = editionInt(pagination['total'], rows.length);
     final categories = rowsOf(_extra['categories']);
-    final filters = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
+    final filtered = _category.isNotEmpty || _search.text.trim().isNotEmpty;
+    final p = SitePalette.of(context);
+    final summary = [
+      if (_category.isNotEmpty) _category,
+      if (_search.text.trim().isNotEmpty) '“${_search.text.trim()}”',
+    ];
+    return EditionFeed(
+      controller: c,
+      onGo: _stageGo,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final category in [
-            '',
-            ...categories.map((c) => textOf(c, 'name')),
-          ])
-            _pill(
-              category.isEmpty ? '全部' : category,
-              _category == category,
-              () {
-                _category = category;
-                _page = 1;
-                _load();
-              },
+          EditionHeading(
+            '主舞台',
+            'Main Stage',
+            actions: FilledButton.icon(
+              key: const Key('stage-new-article'),
+              onPressed: () => _go('/editor'),
+              icon: const SiteIcon('penLine', size: 16),
+              label: const SiteText('写文章'),
             ),
-        ],
-      ),
-    );
-    final sorting = Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: RoomStyle(context).soft,
-        borderRadius: BorderRadius.circular(30),
-      ),
-      child: Wrap(
-        children: [
-          for (final item in const {
-            'featured': '编辑精选',
-            'daily': '每日推荐',
-            'latest': '最新发布',
-          }.entries)
-            InkWell(
-              onTap: () {
-                _sort = item.key;
-                _page = 1;
-                _load();
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
-                ),
-                decoration: BoxDecoration(
-                  color: _sort == item.key
-                      ? RoomStyle(context).surface
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: SiteText(
-                  item.value,
-                  style: const TextStyle(fontSize: 11),
-                ),
+          ),
+          EditionToolbar(
+            categories: {
+              '': '全部',
+              for (final item in categories)
+                if (textOf(item, 'name').isNotEmpty)
+                  textOf(item, 'name'): textOf(item, 'name'),
+            },
+            orders: const {
+              'latest': '最新发布',
+              'featured': '编辑精选',
+              'daily': '每日推荐',
+            },
+            category: _category,
+            order: _sort,
+            onCategory: (v) => _filterFeed(category: v),
+            onOrder: (v) => _filterFeed(sort: v),
+            search: _search,
+            hint: '搜索文章',
+            onSearch: _searchChanged,
+            onSubmit: _filterFeed,
+          ),
+          if (filtered)
+            Padding(
+              padding: const EdgeInsets.only(top: 9),
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                children: [
+                  Text(
+                    summary.join(' · '),
+                    style: TextStyle(fontSize: 13, color: p.muted),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _filterFeed(reset: true),
+                    icon: const SiteIcon('x', size: 15),
+                    label: const SiteText('清除筛选'),
+                  ),
+                  if (!_loading && rows.isNotEmpty)
+                    Text(
+                      '$total ${tr("篇文字", "stories", "件")}',
+                      style: TextStyle(fontSize: 13, color: p.muted),
+                    ),
+                ],
               ),
             ),
+          const SizedBox(height: 16),
+          EditionColumns(
+            main: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (rows.isEmpty && !_loading && _error.isEmpty)
+                  SiteCard(
+                    child: Column(
+                      children: [
+                        SiteIcon(
+                          filtered ? 'search' : 'book',
+                          size: 28,
+                          color: p.muted,
+                        ),
+                        const SizedBox(height: 14),
+                        SiteText(
+                          filtered ? '没有找到匹配的文章' : '暂无文章',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        if (filtered || _page > 1) ...[
+                          const SiteText('试试其他关键词，或回到全部文章。'),
+                          TextButton(
+                            onPressed: () => _filterFeed(reset: true),
+                            child: const SiteText('浏览全部文章'),
+                          ),
+                        ] else
+                          TextButton(
+                            onPressed: () => _go('/editor'),
+                            child: const SiteText('写点什么'),
+                          ),
+                      ],
+                    ),
+                  ),
+                StageDiscovery(
+                  controller: c,
+                  scroll: _scroll,
+                  articles: rows,
+                  online: _stageOnline && !_loading && _error.isEmpty,
+                  query: {
+                    'page': _page,
+                    'limit': 6,
+                    'category': _category,
+                    'search': _search.text.trim(),
+                    'sort': _sort,
+                    'snapshot': textOf(_payload, 'recommendationSnapshot'),
+                  },
+                  builder: (a) => EditionStoryRow(
+                    a,
+                    level: _levels.level(a['author_id']),
+                    featured: a['pinned_at'] != null,
+                    onCategory: (v) => _filterFeed(category: v),
+                  ),
+                ),
+                if (rows.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 19),
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      runSpacing: 12,
+                      spacing: 8,
+                      children: [
+                        Text(
+                          '${tr("已读到这里", "You’re here", "ここまで表示")} · ${rows.length} / $total',
+                          style: TextStyle(fontSize: 13, color: p.muted),
+                        ),
+                        if (_page < pages)
+                          OutlinedButton.icon(
+                            key: const Key('stage-more'),
+                            onPressed: _loading
+                                ? null
+                                : () => _load(append: true),
+                            icon: const SiteIcon('arrowDown', size: 16),
+                            iconAlignment: IconAlignment.end,
+                            label: const SiteText('再读一些'),
+                          )
+                        else
+                          SiteText(
+                            '暂时读到这里，新的故事还在路上。',
+                            style: TextStyle(fontSize: 13, color: p.muted),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (pages > 1) _pager(pages),
+              ],
+            ),
+            sidebar: EditionRanking(stories: rows, onGo: _stageGo),
+          ),
         ],
       ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _heading(
-          tr('主舞台', 'The journal', 'メインステージ'),
-          tr(
-            '故事、创作与生活的切片。每一种表达，都有自己的光。',
-            'Stories, creations, and everyday discoveries. Every voice has its own light.',
-            '物語、創作、日々の発見。それぞれの表現に光があります。',
-          ),
-          kicker: 'THE JOURNAL',
-          action: OutlinedButton.icon(
-            key: const Key('stage-new-article'),
-            onPressed: () => _go('/editor'),
-            icon: const Icon(CupertinoIcons.pencil, size: 16),
-            label: Text(tr('写点什么', 'Write a story', '書いてみる')),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _searchBox(tr('搜索文章…', 'Search stories…', '記事を検索…')),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= 850
-              ? Row(
-                  children: [
-                    Expanded(child: filters),
-                    const SizedBox(width: 16),
-                    sorting,
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [filters, sorting],
-                ),
-        ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Text(
-            '${_category.isEmpty ? tr('所有故事', 'All stories', 'すべての記事') : _category}  ·  ${mapOf(_payload['pagination'])['total'] ?? rows.length} ${tr('篇文字', 'stories', '件の記事')}',
-          ),
-        ),
-        for (final a in rows) _articleCard(a),
-        if (rows.isEmpty && !_loading)
-          _empty(
-            tr(
-              '这里还没有找到故事。换一个关键词试试。',
-              'No stories found. Try another search.',
-              '記事が見つかりません。検索語を変えてみてください。',
-            ),
-          ),
-        if (rows.isEmpty && (_category.isNotEmpty || _search.text.isNotEmpty))
-          TextButton(
-            onPressed: () {
-              _category = '';
-              _search.clear();
-              _page = 1;
-              _load();
-            },
-            child: Text(tr('浏览全部文章', 'See all stories', 'すべての記事を見る')),
-          ),
-        if (rows.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text(
-              '${tr('已读到这里', 'You’re here', 'ここまで読みました')} · ${rows.length} / ${mapOf(_payload['pagination'])['total'] ?? rows.length}',
-            ),
-          ),
-        if (_page < pages)
-          OutlinedButton.icon(
-            key: const Key('stage-more'),
-            onPressed: _loading ? null : () => _load(append: true),
-            icon: const Icon(Icons.arrow_downward, size: 16),
-            label: Text(tr('再读一些', 'More stories', '続きを読む')),
-          ),
-        _pager(pages),
-      ],
     );
   }
 
   Widget _postComposer() => SiteCard(
-    child: c.account == null
+    child: !_signed
         ? Column(
             children: [
-              const SiteText('登录后开放留言终端'),
+              const SiteText('登录后可以发表评论和回复。'),
               const SizedBox(height: 12),
               FilledButton(onPressed: _login, child: const SiteText('去登录')),
             ],
@@ -1340,7 +1581,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
                 alignment: Alignment.centerRight,
                 child: FilledButton(
                   onPressed: _working ? null : _submitPost,
-                  child: Text(_working ? '提交中…' : '发布'),
+                  child: SiteText(_working ? '提交中…' : '发布评论'),
                 ),
               ),
             ],
@@ -1588,7 +1829,24 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               );
       });
     }
+    if (_paged) return rows;
     rows.sort(newest);
+    if (_category.isNotEmpty) {
+      rows = rows
+          .where((a) => textOf(a, 'category', 'chat') == _category)
+          .toList();
+    }
+    if (_tag.isNotEmpty) {
+      rows = rows
+          .where(
+            (a) =>
+                a['ai_tags'] is List && (a['ai_tags'] as List).contains(_tag),
+          )
+          .toList();
+    }
+    if (_sort == 'saved') {
+      rows = rows.where((a) => _reactions.has(a, save: true)).toList();
+    }
     final query = _search.text.trim().toLowerCase();
     if (query.isNotEmpty) {
       rows = rows
@@ -1602,7 +1860,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
           )
           .toList();
     }
-    if (_sort == 'likes') {
+    if (_sort == 'hot') {
       rows.sort((a, b) {
         final count = ((b['like_count'] as num?) ?? 0).compareTo(
           (a['like_count'] as num?) ?? 0,
@@ -1610,7 +1868,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         return count == 0 ? newest(a, b) : count;
       });
     }
-    if (_sort == 'replies') {
+    if (_sort == 'replied') {
       rows = rows.where((m) => rowsOf(m['replies']).isNotEmpty).toList()
         ..sort((a, b) {
           final count = rowsOf(b['replies']).length
@@ -1662,247 +1920,665 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         1;
   }
 
-  void _selectPlazaTopic(String topic) {
+  Future<void> _composePlaza() async {
+    if (_composing || !mounted) return;
+    if (!_signed) {
+      _go(editionLoginPath('/plaza?compose=1'));
+      return;
+    }
+    final owner = EditionSession(c), key = draftKey;
+    _composing = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PlazaPublication(
+          owner: owner,
+          draft: _plazaDraft,
+          text: _composer,
+          onChanged: (v) {
+            if (mounted && owner.current) {
+              unawaited(c.storage.saveDraft(key, v));
+            }
+          },
+          onPublished: (result) {
+            if (!mounted || !owner.current) return;
+            final item = mapOf(result['data']);
+            if (mapOf(result['moderation'])['status'] == 'pending' ||
+                textOf(item, 'status', 'approved') != 'approved') {
+              return;
+            }
+            _toast(textOf(result, 'message', '留言已提交'));
+            _cancelAnchor();
+            _page = 1;
+            _load();
+            final id = textOf(item, 'id');
+            _published.follow(c, 'plaza', id, (info) {
+              if (!mounted || !owner.current) return;
+              setState(() {
+                final rows = rowsOf(_payload['data']);
+                for (final row in rows) {
+                  if (textOf(row, 'id') == id) {
+                    row['ai_tags'] = info['tags'];
+                    if (textOf(info, 'current').isNotEmpty) {
+                      row['category'] = info['current'];
+                    }
+                  }
+                }
+                _payload = {..._payload, 'data': rows};
+                _topicsRevision++;
+              });
+            });
+          },
+        ),
+      );
+    } finally {
+      _composing = false;
+    }
+  }
+
+  void _changePlaza({
+    String? category,
+    String? sort,
+    String? tag,
+    String? topic,
+    bool clear = false,
+  }) {
+    if ((sort == 'mine' || sort == 'saved') && !_signed) {
+      _login();
+      return;
+    }
+    _debounce?.cancel();
     _cancelAnchor();
-    _search.text = topic.isEmpty ? '' : '#$topic';
+    final shouldLoad =
+        _paged || _personalWall || const {'mine', 'saved'}.contains(sort);
     setState(() {
-      _sort = 'latest';
+      _expandedReplies.clear();
+      _expandedTags.clear();
       _page = 1;
+      if (category != null) {
+        _category = category;
+        _tag = '';
+      }
+      if (sort != null) _sort = sort;
+      if (topic != null) {
+        _tag = '';
+        _search.text = topic.isEmpty ? '' : '#$topic';
+        _sort = 'latest';
+      }
+      if (tag != null) {
+        _tag = tag;
+        _category = '';
+        _search.clear();
+      }
+      if (clear) {
+        _sort = 'latest';
+        _category = _tag = '';
+        _search.clear();
+      }
     });
+    if (shouldLoad) _load();
+  }
+
+  void _selectPlazaTopic(String topic) => _changePlaza(topic: topic);
+
+  Future<void> _thread(String root, {bool more = false}) async {
+    if (!_paged ||
+        (!more && _threadLoaded.contains(root)) ||
+        !_threadLoading.add(root)) {
+      return;
+    }
+    final ticket = _request, current = _reactions;
+    setState(() => _threadError.remove(root));
+    try {
+      final query = Uri(
+        queryParameters: {
+          'view': 'thread',
+          'thread_id': root,
+          'limit': '20',
+          if (more && _threadCursor[root] != null)
+            'before_id': _threadCursor[root]!,
+        },
+      ).query;
+      final data = mapOf(await current.owner.get('/api/messages?$query'));
+      if (!mounted || ticket != _request || current != _reactions) return;
+      if (data['replies'] is! List ||
+          (data['root_id'] != null && textOf(data, 'root_id') != root)) {
+        throw const ApiFailure('回复暂时无法加载');
+      }
+      final replies = rowsOf(data['replies']);
+      final rows = {
+        for (final row in rowsOf(_payload['data'])) textOf(row, 'id'): row,
+      };
+      for (final item in replies) {
+        final id = textOf(item, 'id');
+        if (id.isNotEmpty && item['parent_id'] != null) {
+          rows[id] = {...?rows[id], ...item};
+        }
+      }
+      setState(() {
+        _payload = {..._payload, 'data': rows.values.toList()};
+        _threadLoaded.add(root);
+        if (data['has_more'] != false && data['next_before_id'] != null) {
+          _threadCursor[root] = textOf(data, 'next_before_id');
+        } else {
+          _threadCursor.remove(root);
+        }
+      });
+      unawaited(current.hydrate(replies));
+      await _levels
+          .hydrate(replies.map((v) => v['user_id']))
+          .catchError((_) {});
+    } catch (e) {
+      if (mounted && ticket == _request) _threadError[root] = '$e';
+    } finally {
+      if (mounted && ticket == _request) {
+        setState(() => _threadLoading.remove(root));
+      }
+    }
+  }
+
+  void _expandPlaza(String id) {
+    setState(() {
+      if (!_expandedReplies.add(id)) _expandedReplies.remove(id);
+    });
+    if (_expandedReplies.contains(id)) _thread(id);
+  }
+
+  Future<void> _reactPlaza(Map row, {bool save = false}) async {
+    if (!_signed) {
+      await _login();
+      return;
+    }
+    final current = _reactions;
+    try {
+      final result = await current.toggle(row, save: save);
+      if (!mounted || current != _reactions || !current.active) return;
+      if (result == false && save && _sort == 'saved') await _load();
+    } catch (e) {
+      if (mounted && current == _reactions) _toast('$e');
+    }
+  }
+
+  Future<void> _plazaReply(Map m) async {
+    if (!_signed) {
+      await _login();
+      return;
+    }
+    final id = textOf(m, 'id');
+    await _editText(
+      heading: '回复 ${userDisplayName(m, prefix: "author")}',
+      initial: '',
+      draftId: 'reply:$id',
+      save: (text) async {
+        final result = await _write(
+          'POST',
+          '/api/messages/${Uri.encodeComponent(id)}/reply',
+          {'content': text},
+        );
+        if (result == null || !mounted) return false;
+        if (mapOf(result['moderation'])['status'] == 'pending') {
+          _toast('已提交，等待人工审核。');
+        }
+        return true;
+      },
+    );
+  }
+
+  Future<void> _plazaMore(String id) async {
+    final state = _reactions;
+    final copy = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SiteText(
+              '留言操作',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const SiteIcon('copy', size: 20),
+              title: const SiteText('复制链接'),
+              onTap: () => Navigator.of(ctx).pop(true),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (mounted &&
+        copy == true &&
+        state == _reactions &&
+        state.active &&
+        !_copying) {
+      await _copyLink('/plaza#msg-$id', '链接已复制', recordGrowth: false);
+    }
+  }
+
+  Widget _plazaItem(
+    Map<String, dynamic> m, {
+    bool first = false,
+    bool reply = false,
+    bool preview = false,
+  }) {
+    final p = SitePalette.of(context),
+        id = textOf(m, 'id'),
+        name = userDisplayName(m, prefix: 'author'),
+        author = textOf(m, 'author');
+    final narrow = MediaQuery.sizeOf(context).width < 768;
+    final content = textOf(m, 'content'),
+        split = (m['has_title'] == true || m['has_title'] == 1)
+            ? content.indexOf('\n')
+            : -1;
+    final picture = textOf(m, 'gallery_id');
+    final replies = rowsOf(m['replies']),
+        expanded = _expandedReplies.contains(id);
+    final count = editionInt(m['reply_count'], replies.length);
+    final liked = _reactions.has(m),
+        saved = _reactions.has(m, save: true, savedPage: _sort == 'saved'),
+        pending = _reactions.pending.contains(id);
+    final tags =
+        (m['ai_tags'] as List?)?.whereType<String>().toList() ?? <String>[];
+    final body = split > 0 ? content.substring(split + 1) : content;
+    final short = !reply && split <= 0 && content.length <= 44;
+    void profile(String name) => _go('/users/${Uri.encodeComponent(name)}');
+    Widget social(String content, {bool title = false}) => PlazaSocialText(
+      content: content,
+      onMention: profile,
+      onTopic: _selectPlazaTopic,
+      style: TextStyle(
+        fontSize: reply
+            ? 13.5
+            : title
+            ? 18
+            : short
+            ? (narrow
+                  ? 16.64
+                  : (MediaQuery.sizeOf(context).width * .0138).clamp(17, 21))
+            : 15,
+        height: title
+            ? 1.42
+            : short
+            ? 1.55
+            : 1.7,
+        fontWeight: title || short ? FontWeight.w700 : FontWeight.normal,
+        color: p.ink,
+      ),
+    );
+    final byline = Row(
+      key: _messageAnchorKeys.putIfAbsent(id, GlobalKey.new),
+      children: [
+        InkWell(
+          onTap: author.isEmpty ? null : () => profile(author),
+          child: SiteAvatar(
+            value: textOf(m, 'avatar', textOf(m, 'author_avatar')),
+            name: name,
+            site: c.settings.siteUrl,
+            size: 26,
+            journal: true,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 5,
+            children: [
+              InkWell(
+                onTap: author.isEmpty ? null : () => profile(author),
+                child: Text(
+                  name,
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: narrow ? 12 : 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (m['user_id'] != null && (!narrow || reply))
+                NativeUserLevelBadge(
+                  level: _levels.level(m['user_id']),
+                  compact: true,
+                  showTitle: false,
+                ),
+              if (!reply)
+                EditionTopic(
+                  textOf(m, 'category') == 'creative' ? '创作' : '闲聊',
+                  sea: textOf(m, 'category') == 'creative',
+                  neutral: textOf(m, 'category') != 'creative',
+                ),
+              if (reply && textOf(m, 'reply_to_author').isNotEmpty)
+                Text(
+                  '${siteTranslate(context, "回复")} ${m["reply_to_nickname"] ?? m["reply_to_author"]}',
+                  style: TextStyle(color: p.muted, fontSize: 12),
+                ),
+              if (!narrow || reply)
+                Text(
+                  _plazaDate(m['created_at']),
+                  style: TextStyle(color: p.muted, fontSize: 11),
+                ),
+            ],
+          ),
+        ),
+        if (!reply && !narrow)
+          Text(
+            '#${m["floor_number"] ?? _plazaNumber(m)}',
+            style: TextStyle(fontSize: 12, color: p.muted),
+          ),
+      ],
+    );
+    return Container(
+      key: ValueKey('site-message-$id'),
+      decoration: BoxDecoration(
+        border: reply ? null : Border(bottom: BorderSide(color: p.line)),
+        color: reply ? p.soft : null,
+        borderRadius: reply ? BorderRadius.circular(12) : null,
+      ),
+      padding: reply
+          ? const EdgeInsets.all(12)
+          : EdgeInsets.only(
+              top: first
+                  ? 0
+                  : narrow
+                  ? 16
+                  : 20,
+              bottom: narrow ? 16 : 20,
+            ),
+      margin: reply ? const EdgeInsets.only(top: 9) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          byline,
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (ctx, box) {
+              final width = math.min(228.0, box.maxWidth * .277);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (split > 0) ...[
+                          social(content.substring(0, split), title: true),
+                          const SizedBox(height: 5),
+                        ],
+                        if (preview)
+                          Text(
+                            body,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(height: 1.7),
+                          )
+                        else
+                          social(body),
+                        if (tags.isNotEmpty)
+                          Wrap(
+                            spacing: 9,
+                            children: [
+                              for (final tag in tags.take(
+                                _expandedTags.contains(id) ? tags.length : 4,
+                              ))
+                                InkWell(
+                                  onTap: () => _changePlaza(tag: tag),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
+                                    child: Text(
+                                      '#${siteTranslate(context, tag)}',
+                                      style: TextStyle(
+                                        color: p.cyan,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (tags.length > 4)
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    if (!_expandedTags.add(id)) {
+                                      _expandedTags.remove(id);
+                                    }
+                                  }),
+                                  child: SiteText(
+                                    _expandedTags.contains(id)
+                                        ? '收起'
+                                        : '+${tags.length - 4}',
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (picture.isNotEmpty) ...[
+                    const SizedBox(width: 12),
+                    Tooltip(
+                      message: siteTranslate(ctx, '查看配图'),
+                      child: InkWell(
+                        onTap: () => _go(
+                          '/gallery?image=${Uri.encodeComponent(picture)}',
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(13),
+                          child: SizedBox(
+                            width: width,
+                            height: width * (box.maxWidth < 600 ? 0.96 : 0.66),
+                            child: NativeGalleryImage(
+                              asset: {
+                                'url':
+                                    '/api/assets/proxy/${Uri.encodeComponent(picture)}',
+                              },
+                              site: c.settings.siteUrl,
+                              cookie: c.site.cookie,
+                              height: null,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 11,
+                    children: [
+                      EditionActionButton(
+                        'heart',
+                        liked ? '取消点赞' : '点赞',
+                        key: Key('plaza-like-$id'),
+                        active: liked,
+                        text: editionCount(
+                          _reactions.counts[id] ?? m['like_count'],
+                        ),
+                        onTap: pending ? null : () => _reactPlaza(m),
+                      ),
+                      EditionActionButton(
+                        'message',
+                        '回复',
+                        text: reply
+                            ? siteTranslate(context, '回复')
+                            : editionCount(count),
+                        onTap: () => _plazaReply(m),
+                      ),
+                      if (!reply && MediaQuery.sizeOf(context).width <= 860)
+                        EditionActionButton(
+                          'ellipsis',
+                          '更多留言操作',
+                          key: Key('plaza-more-$id'),
+                          onTap: _copying ? null : () => _plazaMore(id),
+                        )
+                      else
+                        EditionActionButton(
+                          'copy',
+                          '复制链接',
+                          onTap: _copying
+                              ? null
+                              : () => _copyLink(
+                                  '/plaza#msg-$id',
+                                  '链接已复制',
+                                  recordGrowth: false,
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (!reply)
+                EditionActionButton(
+                  'bookmark',
+                  saved ? '取消收藏' : '收藏动态',
+                  key: Key('plaza-bookmark-$id'),
+                  active: saved,
+                  onTap: pending ? null : () => _reactPlaza(m, save: true),
+                ),
+            ],
+          ),
+          if (!reply) ...[
+            for (final sub in replies.take(expanded ? replies.length : 1))
+              _plazaItem(sub, reply: true, preview: !expanded),
+            if (_threadLoading.contains(id))
+              const LinearProgressIndicator(minHeight: 2),
+            if (expanded && _threadError[id] != null)
+              TextButton(
+                onPressed: () =>
+                    _thread(id, more: _threadCursor.containsKey(id)),
+                child: Text(
+                  '${_threadError[id]} · ${siteTranslate(context, "重试")}',
+                ),
+              ),
+            if (expanded &&
+                _threadCursor.containsKey(id) &&
+                !_threadLoading.contains(id))
+              TextButton(
+                onPressed: () => _thread(id, more: true),
+                child: const SiteText('查看更多回复'),
+              ),
+            if (count > 0 || replies.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: Key('plaza-expand-$id'),
+                  onPressed: () => _expandPlaza(id),
+                  child: Text(
+                    expanded
+                        ? plazaCopy(context, '收起回复')
+                        : count == 1
+                        ? plazaCopy(context, '展开完整回复')
+                        : '${siteTranslate(context, "查看全部")} $count ${plazaCopy(context, "条回复")}',
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _plaza() {
-    final rows = _plazaRows();
-    final pages = (rows.length / 8).ceil().clamp(1, 99999);
-    if (_page > pages) _page = pages;
-    final composer = PlazaComposer(
-      controller: _composer,
-      signedIn: c.account != null && !c.sessionExpired,
-      author: c.account?.displayName ?? '',
-      avatar: c.account?.avatar ?? '',
-      site: c.settings.siteUrl,
-      busy: _working,
-      onSubmit: _submitPost,
-      onLogin: _login,
-      onChanged: (text) => unawaited(c.storage.saveDraft(draftKey, text)),
-    );
-    final wall = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Wrap(
-                spacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    plazaCopy(context, '留言墙'),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '${messageThreads(rowsOf(_payload['data'])).length}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: RoomStyle(context).accent,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              key: const Key('plaza-refresh'),
-              tooltip: plazaCopy(context, '刷新留言'),
-              onPressed: _loading ? null : _load,
-              icon: const Icon(CupertinoIcons.refresh, size: 19),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, box) {
-            final filters = Wrap(
-              spacing: 0,
-              children: [
-                for (final item in const {
-                  'latest': '最新',
-                  'likes': '高赞',
-                  'replies': '有回复',
-                  'mine': '我的',
-                }.entries)
-                  _pill(plazaCopy(context, item.value), _sort == item.key, () {
-                    if (item.key == 'mine' &&
-                        (c.account == null || c.sessionExpired)) {
-                      unawaited(_login());
-                      return;
-                    }
-                    _cancelAnchor();
-                    setState(() {
-                      _sort = item.key;
-                      _page = 1;
-                    });
-                  }),
-              ],
-            );
-            final search = TextField(
-              key: const Key('plaza-search'),
-              controller: _search,
-              onChanged: _searchChanged,
-              decoration: InputDecoration(
-                hintText: plazaCopy(context, '搜索留言、用户或话题'),
-                prefixIcon: const Icon(CupertinoIcons.search, size: 18),
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: plazaCopy(context, '清除搜索'),
-                        onPressed: () => _selectPlazaTopic(''),
-                        icon: const Icon(Icons.close, size: 18),
-                      ),
-              ),
-            );
-            return box.maxWidth >=
-                    720 * (MediaQuery.textScalerOf(context).scale(14) / 14)
-                ? Row(
-                    children: [
-                      filters,
-                      const SizedBox(width: 14),
-                      Expanded(child: search),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [filters, const SizedBox(height: 8), search],
-                  );
-          },
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              Text(
-                '${plazaCopy(context, '当前')} ${rows.isEmpty ? 0 : (_page - 1) * 8 + 1}–${math.min(_page * 8, rows.length)} / ${rows.length}',
-                style: TextStyle(fontSize: 11, color: RoomStyle(context).muted),
-              ),
-              Text(
-                '${plazaCopy(context, '第')} $_page / $pages',
-                style: TextStyle(fontSize: 11, color: RoomStyle(context).muted),
-              ),
-            ],
-          ),
-        ),
-        for (final row in rows.skip((_page - 1) * 8).take(8))
-          RepaintBoundary(child: _message(row)),
-        if (rows.isEmpty && !_loading)
-          SiteCard(
-            child: Column(
-              children: [
-                _empty(plazaCopy(context, '还没有匹配的留言。')),
-                TextButton(
-                  onPressed: () => _selectPlazaTopic(''),
-                  child: Text(plazaCopy(context, '查看全部留言')),
-                ),
-              ],
-            ),
-          ),
-        _pager(pages),
-      ],
-    );
+    final rows = _plazaRows(), paging = mapOf(_payload['pagination']);
+    final pages =
+        (_paged
+                ? editionInt(paging['totalPages'], 1)
+                : (rows.length / 8).ceil())
+            .clamp(1, 999999);
+    if (!_paged && _page > pages) _page = pages;
+    final hasFilters =
+        _tag.isNotEmpty ||
+        _category.isNotEmpty ||
+        _search.text.isNotEmpty ||
+        _sort != 'latest';
+    final compact = MediaQuery.sizeOf(context).width < 995;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            0,
-            MediaQuery.sizeOf(context).width <= 860 ? 0 : 20,
-            0,
-            32,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'TSUKUYOMI PLAZA',
-                style: TextStyle(
-                  letterSpacing: 2,
-                  color: RoomStyle(context).accent,
-                  fontSize: 11,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: SiteText(
-                      '月读广场',
-                      style: TextStyle(
-                        fontSize: MediaQuery.sizeOf(context).width < 650
-                            ? 30
-                            : 40,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (MediaQuery.sizeOf(context).width > 700)
-                    Chip(
-                      avatar: const Icon(Icons.chat_bubble_outline, size: 16),
-                      label: Text(plazaCopy(context, '公共留言墙')),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                plazaCopy(context, '留下一句问候，分享一点灵感。在这里，遇见同频的朋友。'),
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.7,
-                  color: RoomStyle(context).muted,
-                ),
-              ),
-            ],
+        EditionHeading(
+          '月读广场',
+          'Plaza',
+          actions: FilledButton.icon(
+            key: const Key('plaza-create'),
+            onPressed: _composePlaza,
+            icon: const SiteIcon('penLine', size: 16),
+            label: const SiteText('发动态'),
           ),
         ),
-        LayoutBuilder(
-          builder: (context, box) {
-            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-            final compact = box.maxWidth < 940 * scale;
-            return compact
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      composer,
-                      const SizedBox(height: 20),
-                      _plazaSidebar(compact: true),
-                      const SizedBox(height: 30),
-                      wall,
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            composer,
-                            const SizedBox(height: 30),
-                            wall,
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 24),
-                      SizedBox(
-                        width: 296,
-                        child: _plazaSidebar(compact: false),
-                      ),
-                    ],
-                  );
+        EditionToolbar(
+          plaza: true,
+          categories: plazaCategories,
+          orders: plazaFilters,
+          category: _category,
+          order: _sort,
+          onCategory: (v) => _changePlaza(category: v),
+          onOrder: (v) => _changePlaza(sort: v),
+          search: _search,
+          hint: '搜索留言、用户或话题',
+          onSearch: _searchChanged,
+          onSubmit: () {
+            _debounce?.cancel();
+            _page = 1;
+            _cancelAnchor();
+            _load();
           },
+        ),
+        EditionTopicFilter(
+          controller: c,
+          collection: 'plaza',
+          active: _tag,
+          revision: _topicsRevision,
+          onSelect: (tag) => _changePlaza(tag: tag),
+        ),
+        const SizedBox(height: 24),
+        EditionColumns(
+          below: true,
+          main: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasFilters)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _changePlaza(clear: true),
+                    icon: const SiteIcon('x', size: 15),
+                    label: const SiteText('清除筛选'),
+                  ),
+                ),
+              for (final (index, row)
+                  in (_paged ? rows : rows.skip((_page - 1) * 8).take(8))
+                      .indexed)
+                RepaintBoundary(child: _plazaItem(row, first: index == 0)),
+              if (rows.isEmpty && !_loading)
+                SiteCard(
+                  child: Column(
+                    children: [
+                      _empty(plazaCopy(context, '还没有匹配的留言。')),
+                      TextButton(
+                        onPressed: () => _changePlaza(clear: true),
+                        child: Text(plazaCopy(context, '查看全部留言')),
+                      ),
+                    ],
+                  ),
+                ),
+              if (pages > 1) _pager(pages),
+            ],
+          ),
+          sidebar: _plazaSidebar(compact: compact),
         ),
       ],
     );
@@ -1933,46 +2609,14 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     ),
   );
 
-  String? _openPlazaSection;
-
   Widget _plazaSidebar({required bool compact}) {
     final stats = mapOf(_extra['stats']);
-    final recent = rowsOf(_payload['data']).toList()
+    final recent = rowsOf(_payload['activity'] ?? _payload['data']).toList()
       ..sort(
         (a, b) =>
             _plazaTime(b['created_at']).compareTo(_plazaTime(a['created_at'])),
       );
     final sections = <_PlazaSection>[
-      _PlazaSection(
-        title: '热门话题',
-        icon: Icons.chat_bubble_outline,
-        expanded: !compact,
-        id: 'plaza-topics',
-        children: [
-          for (final topic in rowsOf(_extra['topics']))
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text('#${topic['topic'] ?? topic['name'] ?? ''}'),
-              subtitle: Text(
-                '${topic['count'] ?? 0} ${plazaCopy(context, '条留言')}',
-              ),
-              selected:
-                  _search.text == '#${topic['topic'] ?? topic['name'] ?? ''}',
-              trailing: const Icon(Icons.chevron_right, size: 18),
-              onTap: () =>
-                  _selectPlazaTopic('${topic['topic'] ?? topic['name'] ?? ''}'),
-            ),
-          if (rowsOf(_extra['topics']).isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                plazaCopy(context, '还没有话题，试试发布 #月读茶会#'),
-                style: const TextStyle(fontSize: 12, height: 1.6),
-              ),
-            ),
-        ],
-      ),
       _PlazaSection(
         title: '广场周边',
         icon: Icons.explore_outlined,
@@ -2081,232 +2725,607 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         ],
       ),
     ];
-    if (!compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final section in sections) ...[
-            _plazaDisclosure(
-              title: section.title,
-              icon: section.icon,
-              expanded: section.expanded,
-              id: section.id,
-              children: section.children,
-            ),
-            const SizedBox(height: 14),
-          ],
-        ],
-      );
-    }
+    final p = SitePalette.of(context);
+    final topics = rowsOf(_extra['topics']);
+    final picks = _plazaRows()
+        .skip(_paged ? 0 : (_page - 1) * 8)
+        .take(3)
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayoutBuilder(
-          builder: (context, box) => Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final section in sections)
-                SizedBox(
-                  width: MediaQuery.textScalerOf(context).scale(12) > 18
-                      ? box.maxWidth
-                      : (box.maxWidth - 16) / 3,
-                  child: OutlinedButton(
-                    key: ValueKey(section.id),
-                    onPressed: () => setState(
-                      () => _openPlazaSection = _openPlazaSection == section.id
-                          ? null
-                          : section.id,
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: RoomStyle(context).surface,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 12,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            plazaCopy(context, section.title),
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        Icon(
-                          _openPlazaSection == section.id
-                              ? Icons.expand_less
-                              : Icons.expand_more,
-                          size: 16,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+        EditionLabel(
+          '热门话题',
+          'sparkles',
+          trailing: IconButton(
+            onPressed: _loading ? null : _load,
+            tooltip: siteTranslate(context, '刷新留言'),
+            icon: const SiteIcon('refresh', size: 16),
           ),
         ),
-        for (final section in sections)
-          if (_openPlazaSection == section.id)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: SiteCard(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: section.children,
-                ),
-              ),
+        const SizedBox(height: 10),
+        if (topics.isEmpty && picks.isEmpty)
+          const SiteText('还没有话题，试试发布 #月读茶会#')
+        else
+          Material(
+            color: p.surface,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: p.line),
+              borderRadius: BorderRadius.circular(16),
             ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (i, item)
+                    in (topics.isNotEmpty ? topics : picks).indexed) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      color: p.line,
+                      indent: 15,
+                      endIndent: 15,
+                    ),
+                  InkWell(
+                    onTap: () {
+                      if (topics.isEmpty) {
+                        _go('#msg-${item['id']}');
+                        return;
+                      }
+                      final q = textOf(item, 'topic', textOf(item, 'name'));
+                      _selectPlazaTopic(_search.text == '#$q' ? '' : q);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Text(
+                            '${i + 1}'.padLeft(2, '0'),
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: i == 0 ? p.coral : p.cyan,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              topics.isEmpty
+                                  ? textOf(item, 'content').split('\n').first
+                                  : '#${item["topic"] ?? item["name"]} · ${item["count"]} ${plazaCopy(context, "条留言")}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          SiteIcon('arrowUpRight', size: 15, color: p.muted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        EditionLinkCard(
+          art: Image.asset(
+            'assets/images/navigation/gallery-yachiyo.webp',
+            fit: BoxFit.cover,
+            cacheWidth: 720,
+          ),
+          title: '与八千代聊天',
+          kicker: 'Yachiyo Room',
+          height: 142,
+          onTap: () => _go('/room'),
+        ),
+        const SizedBox(height: 10),
+        TextButton.icon(
+          onPressed: () => _go('/chatroom'),
+          icon: const SiteIcon('message', size: 17),
+          label: const SiteText('月读聊天室'),
+        ),
+        const SizedBox(height: 12),
+        for (final section in sections) ...[
+          _plazaDisclosure(
+            title: section.title,
+            icon: section.icon,
+            expanded: false,
+            id: section.id,
+            children: section.children,
+          ),
+          const SizedBox(height: 12),
+        ],
       ],
     );
   }
 
+  Future<void> _restoreReadingType() async {
+    final value = await readerPreferences(c.storage);
+    if (mounted && article && value != _type) setState(() => _type = value);
+  }
+
+  void _jumpToComments() {
+    final target = _comments.currentContext;
+    if (target != null) Scrollable.ensureVisible(target, alignment: .07);
+  }
+
+  void _top() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  String get _sharePath => '/articles/${Uri.encodeComponent(articleId)}';
+  bool get _liked => mapOf(_extra['like'])['liked'] == true;
+  bool get _saved => mapOf(_extra['bookmark'])['bookmarked'] == true;
+  Future<void> _reactArticle(bool save) async {
+    if (_working) return;
+    if (!_signed) {
+      _go(editionLoginPath(pagePath));
+      return;
+    }
+    final flag = save ? 'bookmark' : 'like',
+        path =
+            '/api/user/${save ? "bookmarks" : "article-likes"}/${Uri.encodeComponent(articleId)}';
+    if (_extra[flag] == null) {
+      final owner = EditionSession(c), source = articleId;
+      try {
+        final status = await owner.get('$path/status');
+        if (!mounted || !owner.current || source != articleId) return;
+        if (status is! Map) throw const ApiFailure('状态读取失败，请重试');
+        _extra[flag] = status;
+      } catch (e) {
+        if (mounted && owner.current) _toast('$e');
+        return;
+      }
+    }
+    final active = save ? _saved : _liked;
+    final result = await _write(active ? 'DELETE' : 'POST', path);
+    if (!mounted) return;
+    if (result == null) {
+      _extra.remove(flag);
+      return;
+    }
+    final data = mapOf(result['data']), key = save ? 'bookmarked' : 'liked';
+    if (data[key] is! bool) {
+      await _load();
+      return;
+    }
+    setState(() => _extra[flag] = {...mapOf(_extra[flag]), ...data});
+  }
+
+  Future<void> _shareStory() async {
+    if (_copying) return;
+    final article = mapOf(_payload['data']),
+        origin = endpointUri(c.settings.siteUrl);
+    final cover = textOf(article, 'cover_image').trim();
+    setState(() => _copying = true);
+    try {
+      await showPublicShare(
+        context,
+        c,
+        PublicShare(
+          title: textOf(article, 'title', '月读空间文章'),
+          text: textOf(article, 'excerpt'),
+          url: origin.resolve(_sharePath).toString(),
+          imageUrl: origin
+              .resolve(cover.isEmpty ? '/assets/icons/icon-512.png' : cover)
+              .toString(),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _copying = false);
+    }
+  }
+
+  Widget _readerBar() => ReadingBar(
+    likes:
+        mapOf(_extra['like'])['count'] ??
+        mapOf(_payload['data'])['like_count'] ??
+        0,
+    saves:
+        mapOf(_extra['bookmark'])['count'] ??
+        mapOf(_payload['data'])['bookmark_count'] ??
+        0,
+    toc: () => showReaderContents(context, _reader.currentState, _top),
+    like: () => _reactArticle(false),
+    save: () => _reactArticle(true),
+    comment: _jumpToComments,
+    share: _shareStory,
+    liked: _liked,
+    saved: _saved,
+  );
   Widget _article() {
-    final a = mapOf(_payload['data']);
-    final bookmarked = mapOf(_extra['bookmark'])['bookmarked'] == true;
-    final liked = mapOf(_extra['like'])['liked'] == true;
+    final a = mapOf(_payload['data']), p = SitePalette.of(context);
+    final width = MediaQuery.sizeOf(context).width, narrow = width <= 678;
+    final title = textOf(a, 'title'),
+        content = textOf(a, 'content'),
+        format = textOf(a, 'content_format', 'html');
+    final category = textOf(a, 'category'),
+        author = textOf(a, 'author_username');
+    final display = userDisplayName(a, prefix: 'author', fallback: 'admin');
+    final summary = textOf(a, 'excerpt').trim();
+    final cover = nativeArticleUrl(textOf(a, 'cover_image'), image: true);
+    final plain = plainText(parseNativeArticle(content, format).html);
+    final comments = rowsOf(_extra['comments']);
+    final headers = {if (c.site.cookie != null) 'Cookie': c.site.cookie!};
+    final measure = width > 1220 ? 740.0 : 680.0;
+    Widget column(Widget child) => Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: measure),
+        child: child,
+      ),
+    );
+    final font = narrow
+        ? (width * .075).clamp(29.0, 35.0)
+        : (width * .034).clamp(36.0, 47.0);
+    final meta = TextStyle(color: p.muted, fontSize: narrow ? 12 : 13);
+    void settings() => showReaderOptions(
+      context,
+      c.storage,
+      _type,
+      plain.isEmpty ? title : plain,
+      (type) {
+        if (mounted) setState(() => _type = type);
+      },
+    );
+    void copy() => _copyLink(_sharePath, '文章链接已复制');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => _go(_articleReturnPath),
-            icon: const Icon(CupertinoIcons.back),
-            label: const SiteText('返回主舞台'),
-          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 5,
+          children: [
+            OutlinedButton.icon(
+              style: narrow
+                  ? OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : null,
+              onPressed: () => _go(_articleReturnPath),
+              icon: const SiteIcon('arrowLeft', size: 16),
+              label: const SiteText('返回主舞台'),
+            ),
+            Wrap(
+              spacing: 3,
+              children: [
+                IconButton(
+                  key: const Key('reader-type'),
+                  onPressed: settings,
+                  tooltip: siteTranslate(context, '阅读设置'),
+                  icon: const SiteIcon('type', size: 18),
+                ),
+                IconButton(
+                  onPressed: _copying ? null : copy,
+                  tooltip: siteTranslate(context, '复制文章链接'),
+                  icon: const SiteIcon('link', size: 18),
+                ),
+                IconButton(
+                  onPressed: () => openSiteLink(c.settings.siteUrl, _sharePath),
+                  tooltip: siteTranslate(context, '在新标签页打开文章'),
+                  icon: const SiteIcon('external', size: 17),
+                ),
+              ],
+            ),
+          ],
         ),
-        SiteCard(
-          child: Column(
+        const SizedBox(height: 17),
+        column(
+          Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                textOf(a, 'category'),
-                style: TextStyle(color: RoomStyle(context).accent),
-              ),
-              _heading(textOf(a, 'title'), ''),
               Wrap(
-                spacing: 12,
-                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
                 children: [
-                  TextButton(
-                    key: const Key('article-author-profile'),
-                    onPressed: () => _go(
-                      '/users/${Uri.encodeComponent(textOf(a, 'author_username', 'admin'))}',
-                    ),
-                    child: Text(
-                      userDisplayName(a, prefix: 'author', fallback: 'admin'),
+                  InkWell(
+                    onTap: () => _go(_articleReturnPath),
+                    child: SiteText('主舞台', style: meta),
+                  ),
+                  SiteIcon('chevronRight', size: 14, color: p.muted),
+                  InkWell(
+                    onTap: category.isEmpty
+                        ? null
+                        : () => _go(
+                            '/stage?category=${Uri.encodeQueryComponent(category)}',
+                          ),
+                    child: SiteText(
+                      category.isEmpty ? '文章' : category,
+                      style: meta.copyWith(
+                        color: p.cyan,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  Text(
-                    dateText(
-                      a['published_at'] ?? a['created_at'] ?? a['publish_date'],
-                    ),
-                  ),
-                  Text(
-                    '${a['views'] ?? a['view_count'] ?? 0} ${siteTranslate(context, '阅读')}',
-                  ),
-                  if (textOf(a, 'read_time').isNotEmpty)
-                    Text('${a['read_time']} ${siteTranslate(context, '分钟')}'),
                 ],
               ),
-              if (textOf(a, 'excerpt').isNotEmpty) ...[
-                const SizedBox(height: 12),
-                SiteCard(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              SizedBox(height: narrow ? 11 : 9),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Transform(
+                  alignment: Alignment.centerLeft,
+                  transform: Matrix4.skewX(title.length > 32 ? 0 : -.19),
+                  child: ReaderBalancedText(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: font,
+                      height: 1.31,
+                      fontStyle: title.length > 32
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 11),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  InkWell(
+                    key: const Key('article-author-profile'),
+                    onTap: author.isEmpty
+                        ? null
+                        : () => _go('/users/${Uri.encodeComponent(author)}'),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: narrow ? 36 : 42),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SiteAvatar(
+                            value: textOf(a, 'author_avatar'),
+                            journal: true,
+                            name: display,
+                            site: c.settings.siteUrl,
+                            size: narrow ? 26 : 29,
+                          ),
+                          SizedBox(width: narrow ? 7 : 8),
+                          Flexible(
+                            child: Text(
+                              display,
+                              style: TextStyle(
+                                fontSize: narrow ? 13 : 14,
+                                fontWeight: FontWeight.w700,
+                                color: p.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!narrow &&
+                      _levels.level(a['author_id']) > 0 &&
+                      a['author_id'] != null)
+                    NativeUserLevelBadge(
+                      level: _levels.level(a['author_id']),
+                      compact: true,
+                      showTitle: false,
+                    ),
+                  Text(
+                    '${plain.replaceAll(RegExp(r"\s+"), "").runes.length} ${siteTranslate(context, "字")}',
+                    style: meta,
+                  ),
+                  if (plain.isNotEmpty || editionReadingMinutes(a) != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SiteIcon('clock', size: 14, color: p.muted),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            editionReadingTime(context, a, text: plain),
+                            style: meta,
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (!narrow &&
+                      (a['published_at'] ??
+                              a['created_at'] ??
+                              a['publish_date']) !=
+                          null)
+                    Text(
+                      dateText(
+                        a['published_at'] ??
+                            a['created_at'] ??
+                            a['publish_date'],
+                      ),
+                      style: meta,
+                    ),
+                  if (!narrow)
+                    Text(
+                      '${a["view_count"] ?? a["views"] ?? 0} ${siteTranslate(context, "阅读")}',
+                      style: meta,
+                    ),
+                ],
+              ),
+              EditionAnalysisLine(
+                controller: c,
+                kind: 'article',
+                id: articleId,
+                onClassified: (info) {
+                  if (mounted && textOf(info, 'current').isNotEmpty) {
+                    setState(
+                      () => _payload = {
+                        ..._payload,
+                        'data': {
+                          ...mapOf(_payload['data']),
+                          'category': info['current'],
+                        },
+                      },
+                    );
+                  }
+                },
+              ),
+              if (summary.isNotEmpty && summary != content.trim())
+                Padding(
+                  padding: EdgeInsets.only(top: narrow ? 14 : 17),
+                  child: Stack(
                     children: [
-                      const SiteText('摘要', style: TextStyle(fontSize: 12)),
-                      const SizedBox(height: 6),
-                      Text(
-                        textOf(a, 'excerpt'),
-                        style: const TextStyle(height: 1.7),
+                      Positioned(
+                        left: 0,
+                        top: 3,
+                        bottom: 3,
+                        width: 3,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(3),
+                            gradient: const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0xfff18272),
+                                Color(0xfff18272),
+                                Color(0xfff3bd62),
+                                Color(0xfff3bd62),
+                                Color(0xff41b5b3),
+                                Color(0xff41b5b3),
+                              ],
+                              stops: [0, .36, .36, .62, .62, 1],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: EdgeInsets.only(left: narrow ? 14 : 18),
+                        child: ReaderBalancedText(
+                          summary,
+                          style: TextStyle(
+                            color: p.muted,
+                            height: 1.85,
+                            fontSize: narrow ? 16 : 17,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      if (await _write(
-                            liked ? 'DELETE' : 'POST',
-                            '/api/user/article-likes/$articleId',
-                          ) !=
-                          null) {
-                        await _load();
-                      }
-                    },
-                    icon: SiteLikeIcon(liked),
-                    label: Text(
-                      '${siteTranslate(context, liked ? '已点赞' : '点赞')} ${mapOf(_extra['like'])['count'] ?? a['like_count'] ?? 0}',
+              if (width > 1080) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _working ? null : () => _reactArticle(false),
+                      icon: SiteLikeIcon(_liked, size: 17),
+                      label: Text(
+                        '${siteTranslate(context, _liked ? "已点赞" : "点赞")} ${mapOf(_extra["like"])["count"] ?? a["like_count"] ?? 0}',
+                      ),
                     ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      if (await _write(
-                            bookmarked ? 'DELETE' : 'POST',
-                            '/api/user/bookmarks/$articleId',
-                          ) !=
-                          null) {
-                        await _load();
-                      }
-                    },
-                    icon: Icon(
-                      bookmarked
-                          ? CupertinoIcons.bookmark_fill
-                          : CupertinoIcons.bookmark,
+                    TextButton.icon(
+                      key: const Key('article-open-comments'),
+                      onPressed: _jumpToComments,
+                      icon: const SiteIcon('message', size: 16),
+                      label: Text(
+                        '${siteTranslate(context, "评论")} ${a["comment_count"] ?? comments.length}',
+                      ),
                     ),
-                    label: Text(
-                      '${siteTranslate(context, bookmarked ? '已收藏' : '收藏')} ${mapOf(_extra['bookmark'])['count'] ?? a['bookmark_count'] ?? 0}',
+                    TextButton.icon(
+                      onPressed: _copying ? null : _shareStory,
+                      icon: const SiteIcon('external', size: 16),
+                      label: const SiteText('分享'),
                     ),
-                  ),
-                  TextButton.icon(
-                    onPressed: _copying
-                        ? null
-                        : () => _copyLink(
-                            '/articles/${Uri.encodeComponent(articleId)}',
-                            '文章链接已复制',
-                          ),
-                    icon: const Icon(CupertinoIcons.link),
-                    label: const SiteText('复制链接'),
-                  ),
-                ],
-              ),
-              if (textOf(a, 'cover_image').isNotEmpty) ...[
-                const SizedBox(height: 20),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: nativeSiteImage(
-                    c.settings.siteUrl,
-                    textOf(a, 'cover_image'),
-                    width: double.infinity,
-                    height: 300,
-                  ),
+                    TextButton.icon(
+                      onPressed: _working ? null : () => _reactArticle(true),
+                      icon: Icon(
+                        _saved
+                            ? CupertinoIcons.bookmark_fill
+                            : CupertinoIcons.bookmark,
+                        size: 16,
+                      ),
+                      label: Text(
+                        '${siteTranslate(context, _saved ? "已收藏" : "收藏")} ${mapOf(_extra["bookmark"])["count"] ?? a["bookmark_count"] ?? 0}',
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _copying ? null : copy,
+                      icon: const SiteIcon('copy', size: 16),
+                      label: const SiteText('复制链接'),
+                    ),
+                  ],
                 ),
               ],
-              const Divider(height: 36),
-              ArticleBody(
-                content: textOf(a, 'content'),
-                format: textOf(a, 'content_format', 'html'),
-                site: c.settings.siteUrl,
-                onNavigate: _go,
-                initialAnchor: Uri.parse(widget.path).fragment,
-                headers: {if (c.site.cookie != null) 'Cookie': c.site.cookie!},
+            ],
+          ),
+        ),
+        if (cover.isNotEmpty && !cover.startsWith('data:'))
+          Padding(
+            padding: EdgeInsets.only(
+              top: narrow
+                  ? 21
+                  : width <= 1080
+                  ? 22
+                  : 30,
+            ),
+            child: ReaderPhoto(
+              source: cover,
+              site: c.settings.siteUrl,
+              headers: headers,
+              cover: true,
+              alt: title,
+            ),
+          ),
+        SizedBox(height: width <= 678 ? 28 : (width * .042).clamp(32, 62)),
+        NativeRichText(
+          key: _reader,
+          readingLayout: (reader, body) => ReaderSpread(
+            scroll: _scroll,
+            reader: reader,
+            body: body,
+            measure: measure,
+            onSettings: settings,
+          ),
+          content: content,
+          format: format,
+          site: c.settings.siteUrl,
+          onNavigate: _go,
+          initialAnchor: Uri.parse(pagePath).fragment,
+          headers: headers,
+          readerSize: _type.size.toDouble(),
+          serif: _type.serif,
+          onProgress: (v) {
+            if (mounted) _progress.value = v;
+          },
+        ),
+        const SizedBox(height: 38),
+        column(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              EditionLabel(
+                '评论',
+                'message',
+                key: _comments,
+                trailing: Text('${comments.length}'),
+              ),
+              const SizedBox(height: 15),
+              _postComposer(),
+              const SizedBox(height: 18),
+              if (comments.isEmpty && !_loading)
+                const SiteText('暂无评论，快来发布第一条吧。'),
+              for (final m in messageThreads(comments)) _message(m),
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _top,
+                  icon: const SiteIcon('arrowUp', size: 16),
+                  label: const SiteText('回到顶部'),
+                ),
               ),
             ],
           ),
         ),
-        _heading('评论', '写下阅读后的想法'),
-        _postComposer(),
-        const SizedBox(height: 18),
-        for (final m in messageThreads(rowsOf(_extra['comments']))) _message(m),
       ],
     );
   }
@@ -2472,25 +3491,139 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     }
   }
 
+  String _growthIcon(String key) => switch (key) {
+    'checkin' => 'calendar',
+    'daily_share' => 'send',
+    'daily_article_engage' => 'heart',
+    'daily_stage_visit' => 'eye',
+    'daily_article_publish' => 'fileText',
+    'daily_plaza_engage' || 'daily_chatroom' => 'message',
+    'daily_pixel_engage' => 'palette',
+    'daily_gallery_upload' => 'image',
+    'daily_kaguya_run' => 'gamepad',
+    'daily_drift_prompt' => 'moonStar',
+    _ => 'sparkles',
+  };
+
+  Widget _growthTask(Map<String, dynamic> task) {
+    final p = SitePalette.of(context);
+    final key = textOf(task, 'key');
+    final done = task['completed'] == true;
+    final prompt = mapOf(mapOf(task['prompt'])['text']);
+    final language = SiteLocaleScope.maybeOf(context)?.language ?? 'zh';
+    final hint = switch (key) {
+      'daily_drift_prompt' => textOf(prompt, language, textOf(prompt, 'zh')),
+      'daily_article_engage' => siteTr(context, 'growth.articleHint'),
+      _ => '',
+    };
+    return InkWell(
+      key: done ? null : Key('growth-task-$key'),
+      onTap: done || _working || _copying
+          ? null
+          : () {
+              if (key == 'checkin') {
+                _checkGrowthIn();
+              } else if (key == 'daily_share') {
+                _shareInvite();
+              } else {
+                final path = textOf(task, 'path');
+                _go(path.isEmpty ? '/hub' : path);
+              }
+            },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 70),
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        child: Row(
+          children: [
+            SiteIcon(
+              done ? 'check' : _growthIcon(key),
+              size: 20,
+              color: p.accent,
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    siteTr(
+                      context,
+                      'growth.tasks.$key',
+                      fallback: textOf(task, 'label'),
+                    ),
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (hint.isNotEmpty)
+                    Text(
+                      hint,
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 13,
+                        height: 1.55,
+                      ),
+                    ),
+                  Text(
+                    "+${task['xp'] ?? 0} ${siteTr(context, 'growth.xp')}${task['type'] == 'rotating' ? ' · ${siteTr(context, 'growth.rotating')}' : ''}",
+                    style: TextStyle(
+                      color: p.muted,
+                      fontSize: 13,
+                      height: 1.55,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  siteTr(context, done ? 'growth.done' : 'growth.go'),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: done ? p.muted : p.coral,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _growth() {
     String copy(String key) => siteTr(context, 'growth.$key');
     final state = mapOf(_payload['data']),
         level = mapOf(mapOf(_payload['data'])['level']);
     final streak = mapOf(state['streak']), today = mapOf(state['today']);
-    final tasks = rowsOf(today['tasks']),
-        articles = mapOf(state['articles']),
-        referral = mapOf(state['referral']);
+    final tasks = rowsOf(today['tasks']), referral = mapOf(state['referral']);
     final checked = tasks.any(
       (t) => t['key'] == 'checkin' && t['completed'] == true,
     );
+    final p = SitePalette.of(context);
+    final narrow = MediaQuery.sizeOf(context).width < 768;
+    final next = mapOf(level['nextLevel']);
+    final nextLevel = editionInt(next['level']);
     Widget metric(String value, String label) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           value,
-          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: narrow ? 23 : 28,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
         ),
-        SiteText(label),
+        SiteText(label, style: const TextStyle(fontSize: 13, height: 1.6)),
       ],
     );
     final progress = Column(
@@ -2498,20 +3631,23 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       children: [
         Text(
           'Lv.${level['level'] ?? 1}',
-          style: TextStyle(
-            color: RoomStyle(context).accent,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),
         SiteText(
           copy(
             'levels.${((level['level'] as num? ?? 1).toInt() - 1).clamp(0, 8)}',
           ),
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: narrow ? 25 : 29,
+            fontWeight: FontWeight.w600,
+            height: 1.38,
+          ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         LinearProgressIndicator(
+          color: const Color(0xffe3fefa),
+          backgroundColor: Colors.white24,
           value: ((level['progressPercent'] as num? ?? 0) / 100).clamp(0, 1),
           minHeight: 6,
           borderRadius: BorderRadius.circular(5),
@@ -2519,29 +3655,54 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         const SizedBox(height: 10),
         Text(
           level['nextLevel'] == null
-              ? '${level['totalXp'] ?? 0} ${copy('xp')}'
-              : '${level['progressXp'] ?? 0} / ${level['requiredXp'] ?? 0} ${copy('xp')}',
+              ? (editionInt(level['level']) >= 9
+                    ? copy('max')
+                    : '${level['totalXp'] ?? 0} ${copy('xp')}')
+              : "${level['progressXp'] ?? 0} / ${level['requiredXp'] ?? 0} ${copy('xp')}${nextLevel > 0 ? ' · ${copy('levels.${nextLevel - 1}')}' : ''}",
+          style: const TextStyle(fontSize: 13, height: 1.55),
         ),
       ],
     );
-    final streaks = Wrap(
-      spacing: 22,
-      runSpacing: 12,
-      children: [
-        metric(
-          '${streak['current'] ?? 0}',
-          '${copy('streak')} / ${copy('days')}',
-        ),
-        metric(
-          '${streak['longest'] ?? 0}',
-          '${copy('best')} / ${copy('days')}',
-        ),
-      ],
+    final streaks = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 280),
+      child: Wrap(
+        spacing: 24,
+        runSpacing: 10,
+        children: [
+          metric(
+            '${streak['current'] ?? 0}',
+            '${copy('streak')} / ${copy('days')}',
+          ),
+          metric(
+            '${streak['longest'] ?? 0}',
+            '${copy('best')} / ${copy('days')}',
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SiteIcon('sparkles', size: 14, color: Colors.white),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  copy('streakReward'),
+                  style: const TextStyle(fontSize: 12, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
     final checkin = FilledButton.icon(
       key: const Key('growth-check-in'),
       onPressed: checked || _working ? null : _checkGrowthIn,
-      icon: Icon(checked ? Icons.check : Icons.calendar_today_outlined),
+      icon: SiteIcon(checked ? 'check' : 'calendar', size: 18),
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xff182039),
+        disabledForegroundColor: Colors.white70,
+        disabledBackgroundColor: Colors.white24,
+      ),
       label: SiteText(checked ? copy('checked') : copy('checkin')),
     );
     final invite = NativeSiteSection(
@@ -2551,7 +3712,7 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${referral['inviteCode'] ?? ''}   +60 / +30',
+            '${referral['inviteCode'] ?? ''}   +60 / +30 ${copy('xp')}',
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 16),
@@ -2588,7 +3749,11 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
                 children: [
-                  const Icon(Icons.history, size: 18),
+                  SiteIcon(
+                    _growthIcon(textOf(event, 'key')),
+                    size: 17,
+                    color: p.accent,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2625,12 +3790,8 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SitePageHero(
-          title: copy('title'),
-          kicker: 'MOON BOND',
-          subtitle: copy('subtitle'),
-        ),
-        SiteCard(
+        AccountScenery(
+          name: 'sakura',
           child: LayoutBuilder(
             builder: (context, box) {
               final wide =
@@ -2639,12 +3800,6 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
               return wide
                   ? Row(
                       children: [
-                        Icon(
-                          Icons.workspace_premium_outlined,
-                          color: RoomStyle(context).accent,
-                          size: 42,
-                        ),
-                        const SizedBox(width: 22),
                         Expanded(child: progress),
                         const SizedBox(width: 30),
                         streaks,
@@ -2665,167 +3820,108 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
             },
           ),
         ),
-        const SizedBox(height: 24),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const SiteText(
-              '今日约定',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-            ),
-            Text(
-              '${today['completed'] ?? 0} / ${today['total'] ?? tasks.length}',
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        SiteResponsiveGrid(
-          children: [
-            for (final task in tasks)
-              SiteCard(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          task['completed'] == true
-                              ? CupertinoIcons.checkmark_circle_fill
-                              : CupertinoIcons.circle,
-                          color: RoomStyle(context).accent,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SiteText(
-                                siteTr(
-                                  context,
-                                  'growth.tasks.${task['key']}',
-                                  fallback: textOf(task, 'label'),
-                                ),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text('+${task['xp'] ?? 0} ${copy('xp')}'),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: task['completed'] == true
-                          ? const SiteText('已完成')
-                          : TextButton(
-                              key: Key('growth-task-${task['key']}'),
-                              onPressed: _working || _copying
-                                  ? null
-                                  : () {
-                                      if (task['key'] == 'checkin') {
-                                        _checkGrowthIn();
-                                      } else if (task['key'] == 'daily_share') {
-                                        _shareInvite();
-                                      } else {
-                                        _go(textOf(task, 'path'));
-                                      }
-                                    },
-                              child: const SiteText('去完成'),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        NativeSiteSection(
-          title: '让创作持续获得回应',
-          subtitle: '每位读者有效阅读 +1、首次点赞 +2、首次收藏 +5。阅读需前台停留 12 秒，按账号与设备去重；自己的阅读与互动、取消后再次点赞或收藏不重复获得经验。',
+        const SizedBox(height: 14),
+        SiteCard(
+          padding: EdgeInsets.all(narrow ? 18 : 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${copy('article.total')} +${articles['totalXp'] ?? 0} ${copy('xp')}',
-                style: TextStyle(color: RoomStyle(context).accent),
-              ),
-              const SizedBox(height: 14),
-              SiteResponsiveGrid(
-                minWidth: 200,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  for (final reward in [
-                    ('有效阅读', 'viewXp', 1, Icons.visibility_outlined),
-                    ('收到点赞', 'likeXp', 2, Icons.favorite_border),
-                    ('收到收藏', 'bookmarkXp', 5, Icons.bookmark_border),
-                  ])
-                    Row(
-                      children: [
-                        Icon(reward.$4, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${siteTranslate(context, reward.$1)} +${reward.$3}',
-                              ),
-                              Text('${articles[reward.$2] ?? 0} ${copy('xp')}'),
-                            ],
-                          ),
-                        ),
-                      ],
+                  const SiteText(
+                    '今日约定',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    '${today['completed'] ?? 0}/${today['total'] ?? tasks.length}',
+                    style: TextStyle(
+                      color: p.coral,
+                      fontWeight: FontWeight.w600,
                     ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Text(
-                '${copy('article.history')} +${articles['historyXp'] ?? 0} ${copy('xp')}',
-              ),
+              const SizedBox(height: 12),
+              for (final (index, task) in tasks.indexed) ...[
+                if (index > 0) Divider(height: 1, color: p.line),
+                _growthTask(task),
+              ],
             ],
           ),
         ),
-        SiteResponsiveGrid(
-          minWidth: 450,
-          maxColumns: 2,
-          children: [invite, history],
-        ),
-        NativeSiteSection(
-          title: '成长路径',
-          child: SiteResponsiveGrid(
-            minWidth: 130,
-            maxColumns: 9,
-            spacing: 12,
-            children: [
-              for (final item in rowsOf(state['levels']))
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 24),
+        history,
+        const SizedBox(height: 22),
+        invite,
+        const SizedBox(height: 22),
+        if (rowsOf(state['levels']).isNotEmpty)
+          NativeSiteSection(
+            title: '成长路径',
+            child: SingleChildScrollView(
+              key: const Key('growth-levels'),
+              scrollDirection: Axis.horizontal,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 7,
                   children: [
-                    Text(
-                      'Lv.${item['level']}',
-                      style: TextStyle(
-                        color: item['reached'] == true
-                            ? RoomStyle(context).accent
-                            : RoomStyle(context).muted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SiteText(
-                      copy(
-                        'levels.${((item['level'] as num? ?? 1).toInt() - 1).clamp(0, 8)}',
-                      ),
-                    ),
-                    Text('${item['minXp']} ${copy('xp')}'),
+                    for (final item in rowsOf(state['levels']))
+                      _growthLevel(item, level['level']),
                   ],
                 ),
-            ],
+              ),
+            ),
           ),
-        ),
       ],
+    );
+  }
+
+  Widget _growthLevel(Map<String, dynamic> item, Object? current) {
+    final p = SitePalette.of(context);
+    final value = editionInt(item['level']);
+    final selected = value == editionInt(current);
+    return Semantics(
+      selected: selected,
+      child: Container(
+        width: 120 * MediaQuery.textScalerOf(context).scale(14) / 14,
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: selected ? p.accent.withValues(alpha: .42) : p.line,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          color: selected ? p.selected : p.soft,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$value',
+              style: TextStyle(
+                color: p.accent,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              siteTr(
+                context,
+                'growth.levels.${value - 1}',
+                fallback: textOf(item, 'title'),
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              "${item['minXp']} ${siteTr(context, 'growth.xp')}",
+              style: TextStyle(color: p.muted, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -3187,8 +4283,21 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
     );
   }
 
-  String _notificationPath(int page) =>
+  String _allNotifications(int page) =>
       '/api/user/notifications?limit=12&page=$page';
+  String _notificationPath(int page) =>
+      '${_allNotifications(page)}${_filteredInbox ? '&scope=$_inboxScope' : ''}';
+  void _filterInbox(String value) {
+    if (_notificationBusy || _working || _loading || value == _inboxScope) {
+      return;
+    }
+    setState(() {
+      _page = 1;
+      _inboxScope = value;
+      _notice = '';
+    });
+    unawaited(_load());
+  }
 
   List<SiteNotification> _notificationItems(Map<String, dynamic> payload) {
     final data = payload['data'];
@@ -3276,23 +4385,31 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       _loading = false;
     });
     final snapshot = Map<String, dynamic>.from(_payload), page = _page;
-    final totalPages =
-        (mapOf(snapshot['pagination'])['totalPages'] as num? ?? 1).toInt();
+    final filtered = _filteredInbox;
+    // Only the unfiltered mailbox is available offline. Never merge a scoped
+    // server response into the complete mailbox's page.
     try {
-      await c.storage.saveDraft(
-        'site-cache:$owner:${_notificationPath(page)}',
-        jsonEncode(snapshot),
-      );
-      // Keep already visited pages consistent if a later refresh is offline.
-      for (var otherPage = 1; otherPage <= totalPages; otherPage++) {
+      if (!filtered) {
+        await c.storage.saveDraft(
+          'site-cache:$owner:${_allNotifications(page)}',
+          jsonEncode(snapshot),
+        );
+      }
+      final base = filtered
+          ? (await repo.cached(_allNotifications(1), private: true))?.payload
+          : snapshot;
+      final totalPages = (mapOf(base?['pagination'])['totalPages'] as num? ?? 1)
+          .toInt()
+          .clamp(1, 1000);
+      for (int i = 1; i <= totalPages; i++) {
         if (owner != repo.scope) return;
-        if (otherPage == page) continue;
-        final path = _notificationPath(otherPage);
-        final saved = await repo.cached(path, private: true);
-        if (saved == null || owner != repo.scope) continue;
+        if (!filtered && i == page) continue;
+        final path = _allNotifications(i);
+        final previous = await repo.cached(path, private: true);
+        if (previous == null || owner != repo.scope) continue;
         await c.storage.saveDraft(
           'site-cache:$owner:$path',
-          jsonEncode(update(saved.payload)),
+          jsonEncode(update(previous.payload)),
         );
       }
     } catch (_) {
@@ -3300,114 +4417,253 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
         setState(() => _notice = '已读状态已同步，本机缓存暂未保存');
       }
     }
+    if (mounted && owner == repo.scope && _inboxScope == 'unread') {
+      if (all) _page = 1;
+      await _load();
+    }
   }
 
   Widget _notifications() {
     final rows = _notificationItems(_payload);
     final unread = notificationUnreadCount(_payload['unread'], rows);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SitePageHero(
-          title: '站内信',
-          kicker: 'INBOX',
-          subtitle: '这里会收纳你收到的回复、点赞和互动提醒。',
-          actions: Wrap(
-            spacing: 12,
+    final p = SitePalette.of(context);
+    final locked = _working || _notificationBusy || _loading;
+    final compact = MediaQuery.sizeOf(context).width <= 740;
+    Widget line(SiteNotification item) {
+      final icon = switch (item.data['type']) {
+        'site_message' || 'mention' => 'mail',
+        'like' => 'heart',
+        'comment' || 'reply' => 'message',
+        'follow' => 'userPlus',
+        'bookmark' => 'bookmark',
+        _ => 'bell',
+      };
+      final tools = Wrap(
+        spacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (item.link.isNotEmpty)
+            TextButton(
+              onPressed: locked ? null : () => _openNotification(item),
+              child: const SiteText('查看'),
+            ),
+          if (item.unread)
+            TextButton(
+              key: ValueKey('notification-mark-${item.id}'),
+              onPressed: locked ? null : () => _markNotificationRead(item),
+              child: const SiteText('标为已读'),
+            )
+          else
+            SiteText('已读', style: TextStyle(color: p.muted, fontSize: 12)),
+        ],
+      );
+      final info = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 7,
+            runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text('未读 $unread', key: const ValueKey('notification-count')),
-              OutlinedButton(
-                onPressed: unread > 0 && !_working && !_notificationBusy
-                    ? _markAllNotificationsRead
-                    : null,
-                child: const SiteText('全部已读'),
+              if (item.unread)
+                Semantics(
+                  label: siteTranslate(context, '未读'),
+                  child: Icon(
+                    CupertinoIcons.circle_fill,
+                    key: ValueKey('notification-unread-${item.id}'),
+                    size: 8,
+                    color: p.accent,
+                  ),
+                ),
+              SiteIcon(icon, size: 16, color: p.accent),
+              Text(
+                item.title,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: p.ink,
+                ),
               ),
-              TextButton(
-                onPressed: _loading || _working || _notificationBusy
-                    ? null
-                    : _load,
-                child: const SiteText('刷新'),
+              if (item.data['created_at'] != null)
+                Text(
+                  dateText(item.data['created_at']),
+                  style: TextStyle(color: p.muted, fontSize: 12),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.content,
+            style: TextStyle(fontSize: 14, height: 1.65, color: p.ink),
+          ),
+        ],
+      );
+      final avatar = textOf(item.data, 'actor_avatar');
+      return InkWell(
+        key: ValueKey('notification-${item.id}'),
+        onTap: locked ? null : () => _openNotification(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (avatar.isEmpty && item.data['type'] == 'site_message')
+                CircleAvatar(
+                  backgroundColor: p.selected,
+                  child: SiteIcon('bell', color: p.accent),
+                )
+              else
+                SiteAvatar(
+                  value: avatar,
+                  name: textOf(
+                    item.data,
+                    'actor_nickname',
+                    textOf(item.data, 'actor_username', item.title),
+                  ),
+                  site: c.settings.siteUrl,
+                  size: compact ? 38 : 44,
+                ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (_, box) =>
+                      box.maxWidth > 540 &&
+                          MediaQuery.textScalerOf(context).scale(14) < 18
+                      ? Row(
+                          children: [
+                            Expanded(child: info),
+                            const SizedBox(width: 16),
+                            tools,
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [info, tools],
+                        ),
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        for (final item in rows)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: SiteCard(
-              child: InkWell(
-                key: ValueKey('notification-${item.id}'),
-                onTap: _working || _notificationBusy
-                    ? null
-                    : () => _openNotification(item),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.title,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (item.unread)
-                          Semantics(
-                            label: '未读',
-                            child: Icon(
-                              CupertinoIcons.circle_fill,
-                              key: ValueKey('notification-unread-${item.id}'),
-                              size: 8,
-                              color: RoomStyle(context).accent,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (item.data['created_at'] != null)
-                      Text(
-                        dateText(item.data['created_at']),
-                        style: TextStyle(color: RoomStyle(context).muted),
-                      ),
-                    const SizedBox(height: 8),
-                    Text(item.content),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (item.link.isNotEmpty)
-                          TextButton(
-                            onPressed: _working || _notificationBusy
-                                ? null
-                                : () => _openNotification(item),
-                            child: const SiteText('查看'),
-                          ),
-                        if (item.unread)
-                          TextButton(
-                            key: ValueKey('notification-mark-${item.id}'),
-                            onPressed: _working || _notificationBusy
-                                ? null
-                                : () => _markNotificationRead(item),
-                            child: const SiteText('标为已读'),
-                          )
-                        else
-                          const SiteText('已读'),
-                      ],
-                    ),
-                  ],
-                ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            EditionTabs<String>(
+              value: _inboxScope,
+              keys: const {
+                'unread': Key('scope-unread'),
+                'social': Key('scope-social'),
+                'all': Key('scope-all'),
+              },
+              labels: const {
+                'all': '全部',
+                'unread': '未读',
+                'social': '互动',
+                'system': '系统',
+                'works': '作品',
+              },
+              onChanged: _filterInbox,
+            ),
+            SizedBox(
+              width: compact ? double.infinity : null,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    "${siteTranslate(context, '未读')} $unread",
+                    key: const ValueKey('notification-count'),
+                    style: TextStyle(fontSize: 13, color: p.muted),
+                  ),
+                  OutlinedButton(
+                    onPressed: unread > 0 && !locked
+                        ? _markAllNotificationsRead
+                        : null,
+                    child: const SiteText('全部已读'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: locked ? null : _load,
+                    icon: const SiteIcon('refresh', size: 16),
+                    label: const SiteText('刷新'),
+                  ),
+                ],
               ),
             ),
-          ),
-        _pager(
-          (mapOf(_payload['pagination'])['totalPages'] as num? ?? 1).toInt(),
+          ],
         ),
-        if (rows.isEmpty) _empty('暂时没有通知。'),
+        const SizedBox(height: 26),
+        if (rows.isNotEmpty)
+          SiteCard(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 14 : 22,
+              vertical: 4,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, item) in rows.indexed) ...[
+                  if (i > 0) const Divider(height: 1),
+                  line(item),
+                ],
+              ],
+            ),
+          ),
+        if (rows.isEmpty && !_loading)
+          SiteCard(
+            padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+            child: Column(
+              children: [
+                SiteIcon('mail', size: 28, color: p.accent),
+                const SizedBox(height: 14),
+                SiteText(
+                  switch (_inboxScope) {
+                    'unread' => '消息都读完了',
+                    'all' => '还没有站内信',
+                    _ => '这里暂时没有消息',
+                  },
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (_filteredInbox)
+                  OutlinedButton(
+                    onPressed: () => _filterInbox('all'),
+                    child: const SiteText('查看全部消息'),
+                  )
+                else ...[
+                  const SiteText(
+                    '暂时没有新消息。等有人回应你的文字时，这里会亮起来。',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(height: 1.65),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    key: const Key('notifications-to-plaza'),
+                    onPressed: () => _go('/plaza'),
+                    style: TextButton.styleFrom(foregroundColor: p.coral),
+                    child: const SiteText('前往广场'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        if (editionInt(mapOf(_payload['pagination'])['totalPages']) > 1)
+          _pager(
+            (mapOf(_payload['pagination'])['totalPages'] as num? ?? 1).toInt(),
+          ),
       ],
     );
   }
@@ -3423,72 +4679,127 @@ class _SitePageState extends State<SitePage> with WidgetsBindingObserver {
       return _load();
     },
     scrollController: _scroll,
-    maxWidth: article
-        ? 940
-        : route == '/stage'
-        ? 1056
-        : route == '/plaza'
-        ? 1176
-        : 1216,
-    footer: SiteBeianFooter(path: widget.path),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (c.sessionExpired)
-          MaterialBanner(
-            content: const SiteText('登录已过期，草稿和缓存仍在。重新登录后继续同步。'),
-            actions: [
-              TextButton(onPressed: _login, child: const SiteText('重新登录')),
-            ],
-          ),
-        if (_notice.isNotEmpty)
-          Row(
-            children: [
-              Expanded(child: Text(_notice)),
-              TextButton(
-                onPressed: _loading ? null : _load,
-                child: const SiteText('重试'),
-              ),
-            ],
-          ),
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
-        if (_error.isNotEmpty)
-          SiteCard(
-            child: Column(
-              children: [
-                Text(_error),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  children: [
-                    FilledButton(
-                      onPressed: () => _load(append: _stageMoreFailed),
-                      child: const SiteText('重试'),
-                    ),
-                    if (privatePage || c.sessionExpired)
-                      OutlinedButton(
-                        onPressed: _login,
-                        child: const SiteText('登录'),
+    bottomBar:
+        article &&
+            _payload.isNotEmpty &&
+            MediaQuery.sizeOf(context).width <= 1080
+        ? _readerBar()
+        : null,
+    topProgress: article
+        ? ValueListenableBuilder<double>(
+            valueListenable: _progress,
+            builder: (context, v, _) => IgnorePointer(
+              child: Semantics(
+                label: siteTranslate(context, '阅读进度'),
+                value: '${(v * 100).round()}%',
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: v,
+                    child: Container(
+                      height: 3,
+                      decoration: BoxDecoration(
+                        gradient: SitePalette.of(context).rainbow,
                       ),
-                  ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null,
+    maxWidth: article
+        ? (MediaQuery.sizeOf(context).width <= 1080
+                  ? 890.0
+                  : MediaQuery.sizeOf(context).width <= 1220
+                  ? 1030.0
+                  : 1140.0) +
+              2 * editionEdge(MediaQuery.sizeOf(context).width).clamp(0, 56)
+        : const ['/stage', '/plaza'].contains(route)
+        ? 1432
+        : 1216,
+    child: _frame(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (c.sessionExpired)
+            MaterialBanner(
+              content: const SiteText('登录已过期，草稿和缓存仍在。重新登录后继续同步。'),
+              actions: [
+                TextButton(onPressed: _login, child: const SiteText('重新登录')),
+              ],
+            ),
+          if (_notice.isNotEmpty)
+            Row(
+              children: [
+                Expanded(child: Text(_notice)),
+                TextButton(
+                  onPressed: _loading ? null : _load,
+                  child: const SiteText('重试'),
                 ),
               ],
             ),
-          ),
-        if (_payload.isNotEmpty)
-          article
-              ? _article()
-              : switch (route) {
-                  '/plaza' => _plaza(),
-                  '/growth' => _growth(),
-                  '/user' => _profile(),
-                  '/conversations' => _conversations(),
-                  '/notifications' => _notifications(),
-                  _ => _articles(),
-                },
-      ],
+          if (_loading) const LinearProgressIndicator(minHeight: 2),
+          if (_error.isNotEmpty)
+            SiteCard(
+              child: Column(
+                children: [
+                  Text(_error),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    children: [
+                      FilledButton(
+                        onPressed: () => _load(append: _stageMoreFailed),
+                        child: const SiteText('重试'),
+                      ),
+                      if (privatePage || c.sessionExpired)
+                        OutlinedButton(
+                          onPressed: _login,
+                          child: const SiteText('登录'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          if (_payload.isNotEmpty)
+            article
+                ? _article()
+                : switch (route) {
+                    '/plaza' => _plaza(),
+                    '/growth' => _growth(),
+                    '/user' => _profile(),
+                    '/conversations' => _conversations(),
+                    '/notifications' => _notifications(),
+                    _ => _articles(),
+                  },
+        ],
+      ),
     ),
   );
+  Widget _frame(Widget child) {
+    if (!const {'/growth', '/notifications'}.contains(route)) return child;
+    return AccountFrame(
+      path: route,
+      scroll: _scroll,
+      onGo: _go,
+      actions: route == '/growth'
+          ? MediaQuery.sizeOf(context).width < 768
+                ? IconButton.outlined(
+                    onPressed: () => _go('/room'),
+                    icon: const SiteIcon('moon', size: 18),
+                    tooltip: siteTr(context, 'growth.room'),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: () => _go('/room'),
+                    icon: const SiteIcon('moon', size: 18),
+                    label: Text(siteTr(context, 'growth.room')),
+                  )
+          : null,
+      child: child,
+    );
+  }
 }
 
 class _PlazaSection {

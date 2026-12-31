@@ -8,6 +8,7 @@ import '../../core/room_memory_source.dart';
 import '../../core/site_localization.dart';
 import '../room/room_controller.dart';
 import '../site/site_widgets.dart';
+import 'room_memory_status.dart';
 
 Future<bool> roomConfirm(
   BuildContext context,
@@ -409,7 +410,6 @@ class _RoomMemoryManagerState extends State<RoomMemoryManager> {
   int total = 0, requestId = 0;
   int memoryRevision = 0;
   List<Map<String, dynamic>> items = [];
-  Map<String, dynamic> vector = {};
   Map<String, dynamic>? failedDraft;
   @override
   void initState() {
@@ -528,6 +528,7 @@ class _RoomMemoryManagerState extends State<RoomMemoryManager> {
         widget.controller.workspace.memoryLocationText,
         style: const TextStyle(fontSize: 12),
       ),
+      RoomMemoryStatus(controller: widget.controller),
       const SizedBox(height: 16),
       TextField(
         controller: query,
@@ -573,33 +574,8 @@ class _RoomMemoryManagerState extends State<RoomMemoryManager> {
             onPressed: loading ? null : () => _delete(null),
             child: const Text('清空记忆'),
           ),
-          if (widget.controller.workspace.cloudMemoryAvailable)
-            OutlinedButton(
-              onPressed: loading
-                  ? null
-                  : () async {
-                      try {
-                        final result = await widget.controller.workspace
-                            .request('POST', '/api/room/memory/vector-sync', {
-                              'limit': 200,
-                              'force': true,
-                            });
-                        if (mounted) {
-                          setState(() => vector = jsonMap(result['data']));
-                        }
-                      } catch (e) {
-                        if (mounted) setState(() => error = '$e');
-                      }
-                    },
-              child: const Text('同步向量记忆'),
-            ),
         ],
       ),
-      if (vector.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Text('向量状态：${vector['sync'] ?? vector}'),
-        ),
       if (loading) const LinearProgressIndicator(),
       if (error.isNotEmpty)
         Padding(

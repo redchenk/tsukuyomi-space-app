@@ -7,58 +7,139 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tsukuyomi_space_app/features/room/room_controller.dart';
 import 'package:tsukuyomi_space_app/main.dart';
+import 'package:tsukuyomi_space_app/live2d/character_stage.dart';
+import 'package:tsukuyomi_space_app/features/live2d/studio_controls.dart';
 import 'package:tsukuyomi_live2d/tsukuyomi_live2d.dart';
 
 import 'support/fakes.dart';
+import 'support/site_capture_fonts.dart';
 
 import 'package:tsukuyomi_space_app/core/models.dart';
 
 // Opt-in local visual QA: real Cubism and system fonts, never Ahem screenshots.
 // CI does not have the locally licensed model/SDK or macOS fonts.
 void main() {
+  testWidgets(
+    'capture real studio expression and motion on mobile and desktop',
+    (tester) async {
+      await tester.runAsync(loadSiteCaptureFonts);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      for (final size in [const Size(1280, 900), const Size(390, 844)]) {
+        tester.view.physicalSize = size;
+        final storage = MemoryStorage();
+        final rehearsal = StudioControls(storage);
+        rehearsal.expression = 'smile';
+        rehearsal.pose = 'lean_left';
+        rehearsal.adjust(strength: 71, duration: 2200);
+        await rehearsal.pending;
+        rehearsal.dispose();
+        final c = RoomController(
+          storage: storage,
+          chat: FakeChat(),
+          site: FakeSite(),
+          voice: SilentVoice(),
+        );
+        await c.initialize();
+        final model = await tester.runAsync(() => loadLive2D());
+        expect(model, isNotNull);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: const Key('capture'),
+            child: TsukuyomiApp(
+              controller: c,
+              initialPath: '/live2d',
+              modelLoader: () async => model!,
+            ),
+          ),
+        );
+        Future<void> frames(int n) async {
+          for (var i = 0; i < n; i++) {
+            await tester.pump(const Duration(milliseconds: 34));
+          }
+        }
+
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 1)),
+        );
+        await frames(2);
+        final animation = tester
+            .widget<CharacterStage>(find.byType(CharacterStage))
+            .animation!;
+        expect(animation.ready, isTrue);
+        expect(animation.usesStudio, isTrue);
+        await tester.runAsync(() async {
+          for (final img in tester.widgetList<Image>(find.byType(Image))) {
+            if (img.image is! NetworkImage) {
+              await precacheImage(
+                img.image,
+                tester.element(find.byType(TsukuyomiApp)),
+              );
+            }
+          }
+        });
+        await frames(8);
+        final form = size.width > 860 ? 'desktop' : 'mobile';
+        await _capture(tester, 'studio-$form');
+        final before = Map.of(model!.parameterOverrides);
+        final preview = find.byKey(const Key('studio-preview'));
+        await tester.ensureVisible(preview);
+        await frames(2);
+        await tester.tap(preview);
+        await frames(3);
+        await tester.ensureVisible(find.byType(CharacterStage));
+        await frames(16);
+        final event = animation.history.first;
+        expect(event['expression'], 'smile');
+        expect(event['durationMs'], 2200);
+        expect(
+          (event['behaviorActions'] as List).first,
+          containsPair('type', 'lean_left'),
+        );
+        expect(event['intensity'], closeTo(.71, .001));
+        expect(
+          model.parameterOverrides.entries.where(
+            (e) => (e.value - (before[e.key] ?? 0)).abs() > .01,
+          ),
+          isNotEmpty,
+        );
+        expect(tester.takeException(), isNull);
+        await _capture(tester, 'studio-motion-$form');
+        await tester.tap(find.byTooltip('预览日景'));
+        await tester.tap(find.byTooltip('放大模型'));
+        await frames(3);
+        expect(find.text('108%'), findsOneWidget);
+        await tester.runAsync(() async {
+          for (final img in tester.widgetList<Image>(find.byType(Image))) {
+            if (img.image is! NetworkImage) {
+              await precacheImage(
+                img.image,
+                tester.element(find.byType(TsukuyomiApp)),
+              );
+            }
+          }
+        });
+        await frames(10);
+        await _capture(tester, 'studio-day-$form');
+        await tester.pumpWidget(const SizedBox.shrink());
+        c.dispose();
+      }
+    },
+    skip: !const bool.fromEnvironment('CAPTURE_UI'),
+  );
+
   testWidgets('capture desktop and mobile Room with native model', (
     tester,
   ) async {
-    await tester.runAsync(() async {
-      final root = Directory(
-        '/System/Library/AssetsV2/com_apple_MobileAsset_Font8',
-      );
-      final ping = root
-          .listSync(recursive: true)
-          .whereType<File>()
-          .firstWhere((f) => f.path.endsWith('/PingFang.ttc'));
-      for (final family in ['Roboto', 'PingFang SC']) {
-        await (FontLoader(family)..addFont(
-              Future.value(ByteData.sublistView(await ping.readAsBytes())),
-            ))
-            .load();
-      }
-      final song = await File(
-        const String.fromEnvironment(
-          'QA_SERIF_FONT',
-          defaultValue: '/System/Library/Fonts/Supplemental/Songti.ttc',
-        ),
-      ).readAsBytes();
-      await (FontLoader(
-        'Songti SC',
-      )..addFont(Future.value(ByteData.sublistView(song)))).load();
-      await (FontLoader('packages/cupertino_icons/CupertinoIcons')..addFont(
-            rootBundle.load(
-              'packages/cupertino_icons/assets/CupertinoIcons.ttf',
-            ),
-          ))
-          .load();
-      await (FontLoader(
-        'MaterialIcons',
-      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-    });
+    await tester.runAsync(loadSiteCaptureFonts);
     final shadows = debugDisableShadows;
     debugDisableShadows = false;
     addTearDown(() => debugDisableShadows = shadows);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    for (final size in [const Size(1417, 960), const Size(390, 844)]) {
+    for (final size in [const Size(1280, 900), const Size(390, 844)]) {
       final c = RoomController(
         storage: MemoryStorage()
           ..value = const RoomSettings(
@@ -84,19 +165,38 @@ void main() {
         () => Future<void>.delayed(const Duration(seconds: 1)),
       );
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(tester.takeException(), isNull);
+      // Wait for the first Canvas raster and the new backdrop/brand assets.
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 650));
+        for (final img in tester.widgetList<Image>(find.byType(Image))) {
+          if (img.image is! NetworkImage) {
+            await precacheImage(
+              img.image,
+              tester.element(find.byType(TsukuyomiApp)),
+            );
+          }
+        }
+      });
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 34));
+      }
       final form = size.width > 860 ? 'desktop' : 'mobile';
+      if (find.byKey(const Key('skip-moonlight-entry')).evaluate().isNotEmpty) {
+        await _capture(tester, 'native-door-$form');
+        await tester.pump(const Duration(milliseconds: 1500));
+        await _capture(tester, 'native-entrance-$form');
+        await tester.pump(const Duration(milliseconds: 1500));
+        await tester.pump();
+      }
+      expect(tester.takeException(), isNull);
       await _capture(tester, 'native-room-$form');
-      await tester.ensureVisible(find.text('稍后设置'));
-      await tester.tap(find.text('稍后设置'));
+      await tester.ensureVisible(find.byTooltip('稍后设置'));
+      await tester.tap(find.byTooltip('稍后设置'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('room-quick-setup')), findsNothing);
       await _capture(tester, 'native-room-ready-$form');
       await tester.tap(
-        size.width > 860
-            ? find.byKey(const Key('site-navigation-group-0'))
-            : find.byTooltip('探索'),
+        size.width > 860 ? find.byTooltip('更多') : find.byTooltip('探索'),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -106,7 +206,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       if (size.width > 860) {
-        await tester.tap(find.text('Agent').first);
+        await tester.tap(find.byTooltip('Agent').first);
         await tester.pump(const Duration(milliseconds: 400));
         expect(tester.takeException(), isNull);
         await _capture(tester, 'native-agent-desktop');
@@ -129,7 +229,11 @@ Future<void> _capture(WidgetTester tester, String name) async {
   await tester.runAsync(() async {
     final image = await boundary.toImage();
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    final file = File('artifacts/room-parity/$name.png');
+    const dir = String.fromEnvironment(
+      'CAPTURE_DIR',
+      defaultValue: 'artifacts/room-parity',
+    );
+    final file = File('$dir/$name.png');
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes!.buffer.asUint8List());
     image.dispose();

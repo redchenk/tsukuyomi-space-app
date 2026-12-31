@@ -6,11 +6,20 @@ import '../../core/site_client.dart';
 import '../../core/models.dart';
 import '../../core/site_repository.dart';
 import '../room/room_controller.dart';
-import '../room/room_style.dart';
+
+import 'package:flutter/services.dart';
+
+import '../../core/site_theme.dart';
+import 'account_frame.dart';
+import 'edition_content.dart';
+import 'edition_actions.dart';
+import 'edition_journal.dart';
+import 'edition_widgets.dart';
 import 'login_dialog.dart';
 import 'native_site_shell.dart';
 import 'native_gallery_details.dart';
 import 'site_widgets.dart';
+import 'site_icon.dart';
 
 class UserProfilePage extends StatefulWidget {
   const UserProfilePage({
@@ -31,7 +40,9 @@ class UserProfilePage extends StatefulWidget {
 class _UserProfilePageState extends State<UserProfilePage> {
   late final SiteRepository _repo;
   Map<String, dynamic> _profile = {}, _level = {};
-  String _scope = '', _error = '', _notice = '', _category = '';
+  String _scope = '', _error = '', _notice = '';
+  String? _category;
+  bool _manualCopy = false, _copied = false;
   bool _loading = true, _following = false;
   int _generation = 0;
   String _query = '';
@@ -70,9 +81,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _query = '';
       _search.clear();
       _popular = false;
-      _category = '';
       _level = {};
-      _category = '';
+      _category = null;
+      _copied = _manualCopy = false;
       _following = false;
       _load();
     }
@@ -86,7 +97,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _query = '';
       _search.clear();
       _popular = false;
-      _category = '';
+      _category = null;
+      _copied = _manualCopy = false;
       _level = {};
       _following = false;
       _load();
@@ -200,25 +212,676 @@ class _UserProfilePageState extends State<UserProfilePage> {
     final visible = articles
         .where(
           (item) =>
-              (_category.isEmpty || item['category'] == _category) &&
+              (_category == null || _tag(item) == _category) &&
               [
                 item['title'],
                 item['excerpt'],
               ].any((field) => '${field ?? ''}'.toLowerCase().contains(query)),
         )
         .toList();
-    String date(Map item) =>
-        '${item['published_at'] ?? item['publish_date'] ?? item['created_at'] ?? ''}';
     int views(Map item) => int.tryParse('${item['view_count']}') ?? 0;
     visible.sort((a, b) {
       final order = _popular ? views(b).compareTo(views(a)) : 0;
-      return order != 0 ? order : date(b).compareTo(date(a));
+      return order != 0 ? order : _date(b).compareTo(_date(a));
     });
     return visible;
   }
 
   String _articlePath(Map item) =>
       '/articles/${Uri.encodeComponent(textOf(item, 'id'))}${textOf(item, 'slug').isEmpty ? '' : '/${Uri.encodeComponent(textOf(item, 'slug'))}'}';
+
+  String _tag(Map item) => textOf(item, 'category').trim();
+  String _label(String key) =>
+      key.isEmpty ? siteTranslate(context, '未分类') : key;
+  String _date(Map item) =>
+      '${item['published_at'] ?? item['publish_date'] ?? item['created_at'] ?? ''}';
+  String get _url =>
+      endpointUri(c.settings.siteUrl)
+          .resolve('/users/${Uri.encodeComponent(username)}')
+          .toString();
+  Future<void> _copy() async {
+    final run = _generation;
+    try {
+      await Clipboard.setData(ClipboardData(text: _url));
+      if (mounted && run == _generation) {
+        setState(() {
+          _copied = true;
+          _manualCopy = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && run == _generation) {
+        setState(() {
+          _copied = false;
+          _manualCopy = true;
+        });
+      }
+    }
+  }
+
+  void _reset() {
+    _search.clear();
+    setState(() {
+      _query = '';
+      _popular = false;
+      _category = null;
+    });
+  }
+
+  SitePalette get p => SitePalette.of(context);
+  TextStyle get _muted => TextStyle(fontSize: 13, color: p.muted, height: 1.55);
+  int get _total => editionInt(stats['articles'], articles.length);
+  bool get _limited => _total > articles.length;
+  List<MapEntry<String, int>> get _counts {
+    final map = <String, int>{};
+    for (final a in articles) {
+      final key = _tag(a);
+      map[key] = (map[key] ?? 0) + 1;
+    }
+    return map.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  }
+
+  Widget _metrics() => LayoutBuilder(
+    builder: (context, box) {
+      final narrow =
+          box.maxWidth < 660 * MediaQuery.textScalerOf(context).scale(1);
+      return Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: p.line)),
+        ),
+        padding: EdgeInsets.symmetric(
+          horizontal: narrow ? 4 : 24,
+          vertical: 14,
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.start,
+          runSpacing: 10,
+          children: [
+            for (final item in [
+              ('公开文章', _total),
+              ('累计阅读', stats['totalViews']),
+              ('关注者', stats['followers']),
+              ('正在关注', stats['following']),
+            ])
+              Container(
+                width: narrow ? (box.maxWidth - 9) / 4 : null,
+                decoration: item.$1 == '公开文章'
+                    ? null
+                    : BoxDecoration(
+                        border: Border(left: BorderSide(color: p.line)),
+                      ),
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 18),
+                child: Flex(
+                  direction: narrow ? Axis.vertical : Axis.horizontal,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      accountCount(editionInt(item.$2)),
+                      style: const TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 19,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SizedBox(width: narrow ? 0 : 8, height: narrow ? 2 : 0),
+                    SiteText(
+                      item.$1,
+                      textAlign: TextAlign.center,
+                      style: _muted.copyWith(fontSize: narrow ? 12 : 13),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+  Widget _hero() {
+    final name = userDisplayName(user, fallback: username);
+    final joinedAt = dateText(user['created_at']);
+    final joined = joinedAt.isEmpty
+        ? ''
+        : siteTr(context, 'nativeProfileJoinedAt', params: {'date': joinedAt});
+    final controls = <Widget>[
+      if (isSelf)
+        FilledButton.icon(
+          onPressed: () => widget.onGo('/user-center'),
+          icon: const Icon(Icons.edit_outlined, size: 17),
+          label: const SiteText('编辑个人资料'),
+        )
+      else
+        FilledButton.icon(
+          key: const Key('profile-follow'),
+          onPressed: _following ? null : _toggleFollow,
+          icon: Icon(
+            viewer['isFollowing'] == true
+                ? Icons.person_remove_outlined
+                : Icons.person_add_outlined,
+            size: 17,
+          ),
+          label: SiteText(
+            _following
+                ? '正在更新关注状态'
+                : viewer['isFollowing'] == true
+                ? '取消关注'
+                : '关注作者',
+          ),
+        ),
+      IconButton.outlined(
+        key: const Key('profile-copy'),
+        onPressed: _copy,
+        tooltip: siteTranslate(context, '复制主页链接'),
+        icon: SiteIcon(_copied ? 'check' : 'copy', size: 19),
+      ),
+    ];
+    final actions = MediaQuery.sizeOf(context).width < 768
+        ? Row(
+            children: [
+              Expanded(child: controls.first),
+              const SizedBox(width: 10),
+              controls.last,
+            ],
+          )
+        : Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: controls,
+          );
+    return SiteCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AccountCover(
+            builder: (context, box, mobile, top) {
+              final compact =
+                  box.maxWidth <
+                  755 * MediaQuery.textScalerOf(context).scale(1);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: p.surface,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: SiteAvatar(
+                            value: textOf(user, 'avatar'),
+                            name: name,
+                            site: c.settings.siteUrl,
+                            size: mobile ? 60 : 88,
+                            fallbackColor: p.selected,
+                            initialColor: p.ink,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: mobile ? 12 : 20),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(top: top),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    name,
+                                    style: TextStyle(
+                                      height: 1.25,
+                                      fontSize: mobile ? 21 : 26,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (_level.isNotEmpty)
+                                    NativeUserLevelBadge(
+                                      level: editionInt(_level['level'], 1),
+                                      compact: true,
+                                      showTitle: true,
+                                    ),
+                                  if ([
+                                    'admin',
+                                    'super_admin',
+                                  ].contains(user['role']))
+                                    EditionTopic(
+                                      siteTranslate(context, '管理员'),
+                                      gold: true,
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '@${textOf(user, "username", username)}${joined.isEmpty ? '' : ' · $joined'}',
+                                style: _muted,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (!compact) ...[
+                        const SizedBox(width: 16),
+                        Padding(
+                          padding: EdgeInsets.only(top: top),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 308),
+                            child: actions,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (compact) ...[const SizedBox(height: 14), actions],
+                  if (textOf(user, 'bio').isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      textOf(user, 'bio'),
+                      style: TextStyle(
+                        color: p.muted,
+                        height: 1.7,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
+                  if (_copied)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 10),
+                      child: SiteText('主页链接已复制'),
+                    ),
+                  if (_manualCopy) ...[
+                    const SizedBox(height: 10),
+                    const SiteText('请复制主页链接'),
+                    SelectableText(_url),
+                  ],
+                ],
+              );
+            },
+          ),
+          _metrics(),
+        ],
+      ),
+    );
+  }
+
+  Widget _story(Map<String, dynamic> row, bool lead) {
+    final tag = _label(_tag(row));
+    final date = _date(row);
+    final time = editionReadingTime(context, row);
+    final cover = textOf(row, 'cover_image');
+    return LayoutBuilder(
+      builder: (context, box) {
+        final compact =
+            box.maxWidth < 520 * MediaQuery.textScalerOf(context).scale(1);
+        final vertical = lead && compact || box.maxWidth < 240;
+        final artWidth = vertical
+            ? box.maxWidth - 30
+            : (box.maxWidth * (lead ? .38 : .23)).clamp(80, 360).toDouble();
+        final placeholder = ColoredBox(
+          color: p.selected,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.menu_book_outlined,
+                  size: lead ? 32 : 22,
+                  color: p.accent,
+                ),
+                Text(
+                  tag,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: p.accent),
+                ),
+              ],
+            ),
+          ),
+        );
+        final art = ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: artWidth,
+            height: (artWidth / 1.65).clamp(75.0, vertical ? 180.0 : 232.0),
+            child: cover.isEmpty
+                ? placeholder
+                : nativeSiteImage(
+                    c.settings.siteUrl,
+                    cover,
+                    fallback: placeholder,
+                  ),
+          ),
+        );
+        final copy = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                if (lead)
+                  SiteText(
+                    _limited ? '本页最新' : '最新创作',
+                    style: _muted.copyWith(
+                      color: p.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                Text(tag, style: _muted),
+                if (date.isNotEmpty) Text(dateText(date), style: _muted),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Text(
+              textOf(row, 'title'),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: lead ? 22 : 17,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (textOf(row, 'excerpt').isNotEmpty && (!compact || lead)) ...[
+              const SizedBox(height: 6),
+              Text(
+                textOf(row, 'excerpt'),
+                maxLines: lead ? 3 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: _muted.copyWith(fontSize: 14),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              children: [
+                Text(
+                  '${editionInt(row["view_count"])} ${siteTranslate(context, "次阅读")}',
+                  style: _muted,
+                ),
+                if (time.isNotEmpty) Text(time, style: _muted),
+              ],
+            ),
+          ],
+        );
+        return InkWell(
+          key: ValueKey('profile-article-${row["id"]}'),
+          onTap: () => widget.onGo(_articlePath(row)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: vertical
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [art, const SizedBox(height: 16), copy],
+                  )
+                : Row(
+                    children: [
+                      art,
+                      const SizedBox(width: 14),
+                      Expanded(child: copy),
+                    ],
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _archive(List<MapEntry<String, int>> counts) {
+    final dates =
+        articles.map(_date).where((value) => value.isNotEmpty).toList()..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SiteCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SiteText(
+                _limited ? '本页主题分布' : '主题分布',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              for (final entry in counts)
+                TextButton(
+                  onPressed: () => setState(
+                    () => _category = _category == entry.key ? null : entry.key,
+                  ),
+                  style: TextButton.styleFrom(
+                    backgroundColor: _category == entry.key ? p.selected : null,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _label(entry.key),
+                          style: TextStyle(color: p.ink),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: entry.value / counts.first.value,
+                          color: p.accent,
+                          backgroundColor: p.soft,
+                          minHeight: 5,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text('${entry.value}'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SiteCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SiteText(
+                '创作档案',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              for (final entry in [
+                ('本页最近发布', dates.isEmpty ? '—' : dateText(dates.last)),
+                (
+                  '篇均阅读',
+                  '${(editionInt(stats["totalViews"]) / (_total > 0 ? _total : 1)).round()}',
+                ),
+              ]) ...[
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    SiteText(entry.$1, style: _muted),
+                    Text(entry.$2),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _works() {
+    final counts = _counts;
+    final visible = _visibleArticles;
+    final compact = MediaQuery.sizeOf(context).width < 740;
+    final search = SizedBox(
+      width: compact ? double.infinity : 270,
+      child: TextField(
+        controller: _search,
+        key: const Key('profile-search'),
+        onChanged: (value) => setState(() => _query = value),
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search, size: 19),
+          hintText: siteTranslate(context, '搜索标题或摘要'),
+          isDense: true,
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  onPressed: () {
+                    _search.clear();
+                    setState(() => _query = '');
+                  },
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+        ),
+      ),
+    );
+    final lead =
+        !_popular &&
+        _category == null &&
+        _query.trim().isEmpty &&
+        visible.isNotEmpty;
+    final main = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Wrap(
+              spacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const SiteText(
+                  '公开文章',
+                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.w600),
+                ),
+                Text('${visible.length} / $_total', style: _muted),
+              ],
+            ),
+            if (articles.isNotEmpty)
+              if (!compact) search,
+          ],
+        ),
+        if (_limited)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: SiteText('筛选、排序和主题分布仅涵盖本页展示的文章。', style: _muted),
+          ),
+        if (articles.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, box) {
+              final filters = EditionTabs<String?>(
+                labels: {
+                  null: siteTranslate(context, '全部'),
+                  for (final e in counts) e.key: '${_label(e.key)} ${e.value}',
+                },
+                translate: false,
+                value: _category,
+                onChanged: (value) => setState(() => _category = value),
+              );
+              final order = EditionTabs<bool>(
+                labels: const {false: '最新', true: '热门'},
+                keys: const {true: Key('profile-popular')},
+                value: _popular,
+                onChanged: (v) => setState(() => _popular = v),
+              );
+              if (box.maxWidth <
+                  630 * MediaQuery.textScalerOf(context).scale(1)) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    filters,
+                    const SizedBox(height: 10),
+                    if (compact &&
+                        box.maxWidth >=
+                            300 * MediaQuery.textScalerOf(context).scale(1))
+                      Row(
+                        children: [
+                          Expanded(child: search),
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: box.maxWidth * .42,
+                            ),
+                            child: order,
+                          ),
+                        ],
+                      )
+                    else ...[
+                      if (compact) ...[search, const SizedBox(height: 10)],
+                      order,
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: filters),
+                  const SizedBox(width: 12),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * .35),
+                    child: order,
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+        const SizedBox(height: 16),
+        if (visible.isEmpty)
+          SiteCard(
+            child: Column(
+              children: [
+                SiteText(articles.isEmpty ? '暂无公开文章' : '没有匹配的文章'),
+                if (articles.isNotEmpty)
+                  TextButton(onPressed: _reset, child: const SiteText('清除筛选')),
+              ],
+            ),
+          ),
+        if (lead) ...[
+          SiteCard(
+            padding: EdgeInsets.zero,
+            child: _story(visible.first, true),
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (visible.length > (lead ? 1 : 0))
+          SiteCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final item in visible.skip(lead ? 1 : 0)) ...[
+                  _story(item, false),
+                  if (item != visible.last) Divider(height: 1, color: p.line),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+    return articles.isEmpty
+        ? main
+        : EditionColumns(main: main, sidebar: _archive(counts), below: true);
+  }
+
   @override
   Widget build(BuildContext context) => NativeSiteShell(
     controller: c,
@@ -226,9 +889,26 @@ class _UserProfilePageState extends State<UserProfilePage> {
     onGo: widget.onGo,
     onTheme: widget.onTheme,
     onRefresh: _load,
+    maxWidth: 1248,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            TextButton.icon(
+              onPressed: () => widget.onGo(isSelf ? '/user-center' : '/stage'),
+              icon: const Icon(Icons.arrow_back, size: 17),
+              label: SiteText(isSelf ? '账号中心' : '回到主舞台'),
+            ),
+            TextButton.icon(
+              onPressed: () => widget.onGo('/notifications'),
+              icon: const Icon(Icons.notifications_none, size: 17),
+              label: const SiteText('消息通知'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         if (_notice.isNotEmpty)
           nativeSiteFeedback(context, _notice, retry: _load),
         if (_error.isNotEmpty)
@@ -236,340 +916,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
         if (_loading && _profile.isEmpty)
           const Center(child: CircularProgressIndicator()),
         if (_profile.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: SiteCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SiteAvatar(
-                        value: textOf(user, 'avatar'),
-                        name: userDisplayName(user, fallback: username),
-                        site: c.settings.siteUrl,
-                        size: MediaQuery.sizeOf(context).width < 600 ? 64 : 96,
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'USER PROFILE',
-                              style: TextStyle(
-                                color: RoomStyle(context).accent,
-                                fontSize: 11,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              userDisplayName(user, fallback: username),
-                              style: const TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            if (textOf(user, 'bio').isNotEmpty)
-                              Text(
-                                textOf(user, 'bio'),
-                                style: const TextStyle(height: 1.7),
-                              )
-                            else
-                              const SiteText('这位创作者还没有写下个人简介。'),
-                            const SizedBox(height: 8),
-                            Text(
-                              '@$username',
-                              style: TextStyle(color: RoomStyle(context).muted),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (MediaQuery.sizeOf(context).width >=
-                          1100 *
-                              (MediaQuery.textScalerOf(context).scale(14) /
-                                  14)) ...[
-                        const SizedBox(width: 24),
-                        SizedBox(
-                          width: 270,
-                          child: SiteCard(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const SiteText(
-                                  '创作档案',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                                const SizedBox(height: 8),
-                                if (articles.isEmpty)
-                                  const SiteText(
-                                    '等待新的公开记录',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  )
-                                else
-                                  Text(
-                                    textOf(articles.first, 'title'),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                const SizedBox(height: 8),
-                                if (articles.isEmpty)
-                                  const SiteText(
-                                    '这里会收纳这个用户发布到月读空间的公开文章、关注关系和创作痕迹。',
-                                    style: TextStyle(height: 1.6),
-                                  )
-                                else
-                                  Text(
-                                    textOf(articles.first, 'excerpt'),
-                                    style: const TextStyle(height: 1.6),
-                                  ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  '${stats['totalViews'] ?? 0} 阅读 · ${stats['followers'] ?? 0} 关注者',
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      Chip(
-                        label: SiteText(
-                          ['admin', 'super_admin'].contains(user['role'])
-                              ? '管理员'
-                              : '创作者',
-                        ),
-                      ),
-                      if (_level.isNotEmpty)
-                        NativeUserLevelBadge(
-                          level: _level['level'] is num
-                              ? (_level['level'] as num).toInt()
-                              : int.tryParse('${_level['level']}') ?? 1,
-                        ),
-                      Chip(
-                        label: Text(
-                          siteTr(
-                            context,
-                            'nativeProfileJoinedAt',
-                            fallback: '加入于 {date}',
-                            params: {'date': dateText(user['created_at'])},
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      if (isSelf)
-                        FilledButton.icon(
-                          onPressed: () => widget.onGo('/user-center'),
-                          icon: const Icon(Icons.edit_outlined),
-                          label: const SiteText('编辑个人资料'),
-                        )
-                      else
-                        FilledButton.icon(
-                          key: const Key('profile-follow'),
-                          onPressed: _following ? null : _toggleFollow,
-                          icon: Icon(
-                            viewer['isFollowing'] == true
-                                ? Icons.person_remove_outlined
-                                : Icons.person_add_outlined,
-                          ),
-                          label: SiteText(
-                            _following
-                                ? '正在更新关注状态'
-                                : viewer['isFollowing'] == true
-                                ? '取消关注'
-                                : '关注作者',
-                          ),
-                        ),
-                      OutlinedButton.icon(
-                        onPressed: () => widget.onGo('/stage'),
-                        icon: const Icon(Icons.book_outlined),
-                        label: const SiteText('回到主舞台'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: SiteCard(
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final columns = box.maxWidth >= 700 ? 4 : 2;
-                  return Wrap(
-                    runSpacing: 20,
-                    children: [
-                      for (final entry in const {
-                        'articles': '公开文章',
-                        'totalViews': '累计阅读',
-                        'followers': '关注者',
-                        'following': '正在关注',
-                      }.entries)
-                        SizedBox(
-                          width: box.maxWidth / columns,
-                          child: Column(
-                            children: [
-                              Text(
-                                '${stats[entry.key] ?? 0}',
-                                style: const TextStyle(fontSize: 30),
-                              ),
-                              Text(
-                                entry.value,
-                                style: TextStyle(
-                                  color: RoomStyle(context).muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-          NativeSiteSection(
-            title: '公开文章',
-            subtitle: '${articles.length} 篇公开创作',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (articles.isEmpty)
-                  const SiteText('暂无公开文章。当这位用户发布文章后，会在这里形成公开创作列表。'),
-                if (articles.isNotEmpty) ...[
-                  TextField(
-                    controller: _search,
-                    decoration: InputDecoration(
-                      labelText: siteTranslate(context, '搜索文章'),
-                      prefixIcon: const Icon(Icons.search),
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const SiteText('最新发布'),
-                        selected: !_popular,
-                        onSelected: (_) => setState(() => _popular = false),
-                      ),
-                      ChoiceChip(
-                        label: const SiteText('最多阅读'),
-                        selected: _popular,
-                        onSelected: (_) => setState(() => _popular = true),
-                      ),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const SiteText('全部'),
-                        selected: _category.isEmpty,
-                        onSelected: (_) => setState(() => _category = ''),
-                      ),
-                      for (final category
-                          in articles
-                              .map((item) => textOf(item, 'category'))
-                              .where((value) => value.isNotEmpty)
-                              .toSet())
-                        ChoiceChip(
-                          label: Text(category),
-                          selected: _category == category,
-                          onSelected: (_) =>
-                              setState(() => _category = category),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                ],
-                if (articles.isNotEmpty && _visibleArticles.isEmpty)
-                  const SiteText('没有匹配的文章'),
-                for (final article in _visibleArticles)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 18),
-                    child: SiteCard(
-                      child: InkWell(
-                        onTap: () => widget.onGo(_articlePath(article)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (textOf(article, 'cover_image').isNotEmpty)
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
-                                child: nativeSiteImage(
-                                  c.settings.siteUrl,
-                                  textOf(article, 'cover_image'),
-                                  height: 160,
-                                  width: double.infinity,
-                                  label: textOf(article, 'title'),
-                                ),
-                              ),
-                            const SizedBox(height: 12),
-                            Text(
-                              '${article['category'] ?? '未分类'} · ${dateText(article['publish_date'] ?? article['created_at'])} · ${article['view_count'] ?? 0} 次阅读',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: RoomStyle(context).muted,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              textOf(article, 'title'),
-                              style: const TextStyle(fontSize: 23),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              textOf(article, 'excerpt', '这篇文章还没有摘要。'),
-                              style: const TextStyle(height: 1.8),
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: () =>
-                                    widget.onGo(_articlePath(article)),
-                                icon: const Icon(Icons.arrow_forward, size: 16),
-                                label: const SiteText('阅读'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (articles.isNotEmpty)
-            NativeSiteSection(
-              title: '最新文章',
-              subtitle: textOf(articles.first, 'title'),
-              child: OutlinedButton(
-                onPressed: () => widget.onGo(_articlePath(articles.first)),
-                child: const SiteText('查看最新文章'),
-              ),
-            ),
+          _hero(),
+          const SizedBox(height: 24),
+          _works(),
         ],
       ],
     ),

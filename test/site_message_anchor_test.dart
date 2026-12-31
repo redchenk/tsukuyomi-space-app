@@ -48,7 +48,7 @@ class _AnchorSite extends FakeSite implements SiteDataService {
       return comments?.call(owner) ??
           Future.value({'success': true, 'data': _messages(owner)});
     }
-    if (path.endsWith('/messages')) {
+    if (Uri.parse(path).path.endsWith('/messages')) {
       return messages?.call(owner) ??
           Future.value({'success': true, 'data': _messages(owner)});
     }
@@ -162,6 +162,20 @@ void main() {
     expect(find.text('第 2 页 / 共 3 页'), findsOneWidget);
     expect(find.text('收起回复'), findsOneWidget);
     _expectVisible(tester, '隐藏回复 104');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('article comment action opens the start of the discussion', (
+    tester,
+  ) async {
+    _size(tester);
+    final site = _AnchorSite();
+    final c = await _controller(site);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_app(c, '/articles/7#article-comments'));
+    await tester.pumpAndSettle();
+    _expectVisible(tester, '根留言 1');
+    expect(_scroll(tester).offset, greaterThan(0));
     expect(tester.takeException(), isNull);
   });
 

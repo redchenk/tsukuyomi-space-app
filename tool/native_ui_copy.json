@@ -2975,26 +2975,6 @@
     "My playlists"
   ],
   [
-    "关闭音乐面板",
-    "音楽パネルを閉じる",
-    "Close music panel"
-  ],
-  [
-    "房间音乐",
-    "部屋の音楽",
-    "Room music"
-  ],
-  [
-    "上一曲",
-    "前の曲",
-    "Previous track"
-  ],
-  [
-    "下一曲",
-    "次の曲",
-    "Next track"
-  ],
-  [
     "模型参数与能力",
     "モデルのパラメータと機能",
     "Model parameters and capabilities"
@@ -3358,5 +3338,440 @@
     "搜索文章",
     "記事を検索",
     "Search articles"
+  ],
+  [
+    "账号已切换，请重新打开",
+    "アカウントが切り替わりました。もう一度開いてください。",
+    "Account changed. Reopen this page."
+  ],
+  [
+    "好感度记录已保存对话中的互动。日记存档的历史数值单独保留。",
+    "会話中のやり取りは好感度履歴に保存されました。日記に記録された過去の値は別に保持されます。",
+    "Interactions from the conversation have been saved in the affinity history. Older values remain in the diary archive."
+  ],
+  [
+    "有对话正在处理",
+    "処理中の会話があります",
+    "Some conversations are still processing"
+  ],
+  [
+    "有对话未完成分析",
+    "分析が完了していない会話があります",
+    "Some conversations have not been analyzed yet"
+  ],
+  [
+    "互动记录",
+    "交流の履歴",
+    "Interaction history"
+  ],
+  [
+    "互动记录暂不可用",
+    "現在、交流の履歴を取得できません",
+    "Interaction history is unavailable"
+  ],
+  [
+    "下一阶段",
+    "次の段階",
+    "Next stage"
+  ],
+  [
+    "登录状态已变化，请重试",
+    "ログイン状態が変わりました。もう一度お試しください。",
+    "Your sign-in status changed. Try again."
+  ],
+  [
+    "调整聊天面板高度",
+    "チャットパネルの高さを調整",
+    "Resize chat panel"
+  ],
+  [
+    "当前预览已更改，设备暂时无法保存显示偏好。",
+    "プレビューを変更しました。現在、この端末では表示設定を保存できません。",
+    "The preview changed, but this device could not save the display settings."
+  ],
+  [
+    "内容分析",
+    "コンテンツ分析",
+    "Content analysis"
+  ],
+  [
+    "阅读设置未保存",
+    "読書設定を保存できませんでした",
+    "Reading preferences were not saved"
+  ],
+  [
+    "回到顶部",
+    "先頭に戻る",
+    "Back to top"
+  ],
+  [
+    "选择创作方式",
+    "作成方法を選択",
+    "Choose what to create"
+  ],
+  [
+    "Ctrl / ⌘ + B 加粗 · I 斜体 · K 链接 · Shift + C 代码块。列表回车自动续行。",
+    "Ctrl / ⌘ + B で太字、I で斜体、K でリンク、Shift + C でコードブロック。リストでは改行すると次の項目に続きます。",
+    "Use Ctrl / ⌘ + B for bold, I for italics, K for links, or Shift + C for a code block. Enter continues a list."
+  ],
+  [
+    "分钟",
+    "分",
+    "min"
+  ],
+  [
+    "导出草稿失败",
+    "下書きの書き出しに失敗しました",
+    "Could not export the draft"
+  ],
+  [
+    "评论",
+    "コメント",
+    "Comments"
+  ],
+  [
+    "登录后评论",
+    "ログインしてコメント",
+    "Sign in to comment"
+  ],
+  [
+    "说说你的想法…",
+    "感想を書いてみましょう…",
+    "Share your thoughts…"
+  ],
+  [
+    "请关闭预览，重新读取本次邀请状态。",
+    "プレビューを閉じ、招待の状態を再読み込みしてください。",
+    "Close the preview and refresh the status of this invitation."
+  ],
+  [
+    "图片加载失败 · 重试",
+    "画像を読み込めませんでした · 再試行",
+    "Image failed to load · Retry"
+  ],
+  [
+    "分享链接",
+    "リンクを共有",
+    "Share link"
+  ],
+  [
+    "请填写此项",
+    "この項目を入力してください",
+    "This field is required"
+  ],
+  [
+    "确定继续吗？",
+    "続行しますか？",
+    "Continue?"
+  ],
+  [
+    "确定",
+    "確認",
+    "Confirm"
+  ],
+  [
+    "暂无待审核来信",
+    "審査待ちの手紙はありません",
+    "No letters awaiting review"
+  ],
+  [
+    "拾到了一封来信",
+    "手紙を拾いました",
+    "You found a letter"
+  ],
+  [
+    "放回湖中",
+    "湖に戻す",
+    "Return to the lake"
+  ],
+  [
+    "打开来信",
+    "手紙を開く",
+    "Open letter"
+  ],
+  [
+    "收好来信",
+    "手紙をしまう",
+    "Keep letter"
+  ],
+  [
+    "直播主题",
+    "配信テーマ",
+    "Broadcast topic"
+  ],
+  [
+    "观众留言",
+    "視聴者のコメント",
+    "Audience comments"
+  ],
+  [
+    "让模型控制 Live2D",
+    "モデルによる Live2D 操作",
+    "Allow the model to control Live2D"
+  ],
+  [
+    "Live2D JSON 指令",
+    "Live2D JSON コマンド",
+    "Live2D JSON commands"
+  ],
+  [
+    "图片已转换为像素画",
+    "画像をドット絵に変換しました",
+    "Image converted to pixel art"
+  ],
+  [
+    "PNG 已导出",
+    "PNG を書き出しました",
+    "PNG exported"
+  ],
+  [
+    "重试会确认上次的保存结果，不会再次生成日记。",
+    "前回の保存結果を確認します。日記は再生成されません。",
+    "Trying again checks whether the last save succeeded. It will not generate another diary entry."
+  ],
+  [
+    "结束后会清空当前聊天，记忆和已经保存的日记会保留。",
+    "終了すると現在のチャットは消去されます。記憶と保存済みの日記は残ります。",
+    "Ending the conversation clears the current chat. Memories and saved diary entries are kept."
+  ],
+  [
+    "添加图片",
+    "画像を追加",
+    "Add image"
+  ],
+  [
+    "未完成的回复",
+    "未完了の返信",
+    "Unfinished reply"
+  ],
+  [
+    "新建会话失败，原对话已保留",
+    "新しい会話を作成できませんでした。以前の会話は保持されています。",
+    "Could not start a new chat. The previous conversation is intact."
+  ],
+  [
+    "使用当前月读空间账号和网站余额，无需填写供应商密钥。",
+    "現在の月読空間のアカウントと残高を使用します。プロバイダーのキーは不要です。",
+    "Use your current Tsukuyomi Space account and site balance. No provider key is needed."
+  ],
+  [
+    "刷新直供模型",
+    "公式モデルを更新",
+    "Refresh hosted models"
+  ],
+  [
+    "余额、充值与订单",
+    "残高・チャージ・注文",
+    "Balance, top-ups and orders"
+  ],
+  [
+    "测试模型连接",
+    "モデルの接続をテスト",
+    "Test model connection"
+  ],
+  [
+    "切换云端 API",
+    "クラウド API に切り替える",
+    "Switch to cloud API"
+  ],
+  [
+    "切换本机 Ollama",
+    "ローカルの Ollama に切り替える",
+    "Switch to local Ollama"
+  ],
+  [
+    "登录月读空间",
+    "月読空間にログイン",
+    "Sign in to Tsukuyomi Space"
+  ],
+  [
+    "启用并配置 OSS 后，所有附件统一保存到对象存储，未启用时使用本地存储。",
+    "OSS を有効にして設定すると、添付ファイルはすべてオブジェクトストレージに保存されます。無効の場合はローカルに保存されます。",
+    "Once OSS is enabled and configured, all attachments use object storage. Otherwise they use local storage."
+  ],
+  [
+    "请先在数据终端登录超级管理员账号，再返回本页。",
+    "データ端末でスーパー管理者としてログインしてから、このページに戻ってください。",
+    "Sign in as a super administrator in the terminal, then return here."
+  ],
+  [
+    "恢复本机草稿",
+    "端末の下書きを復元",
+    "Restore local draft"
+  ],
+  [
+    "已处理本次请求，请返回客户端。",
+    "リクエストを処理しました。クライアントに戻ってください。",
+    "Request processed. Return to the client."
+  ],
+  [
+    "站点已更改，请重新打开授权链接。",
+    "サイトが変わりました。認証リンクを開き直してください。",
+    "Site changed. Open the authorization link again."
+  ],
+  [
+    "房间正忙，请稍后重试",
+    "ただいまお部屋は使用中です。後でもう一度お試しください。",
+    "The room is busy. Try again later."
+  ],
+  [
+    "草稿保存失败，请重试",
+    "下書きを保存できませんでした。もう一度お試しください。",
+    "Could not save the draft. Try again."
+  ],
+  [
+    "月读公告",
+    "月読のお知らせ",
+    "Tsukuyomi announcements"
+  ],
+  [
+    "停止剩余发送？",
+    "残りの送信を停止しますか？",
+    "Stop sending the remaining messages?"
+  ],
+  [
+    "粘贴确认链接",
+    "確認リンクを貼り付ける",
+    "Paste verification link"
+  ],
+  [
+    "例如 Redmi K90",
+    "例 Redmi K90",
+    "e.g. Pixel 9"
+  ],
+  [
+    "试试其他关键词，或回到全部文章。",
+    "別のキーワードを試すか、記事一覧に戻ってください。",
+    "Try another keyword or return to all articles."
+  ],
+  [
+    "浏览全部文章",
+    "すべての記事を見る",
+    "Browse all articles"
+  ],
+  [
+    "写点什么",
+    "何か書いてみる",
+    "Start writing"
+  ],
+  [
+    "再读一些",
+    "もう少し読む",
+    "Read more"
+  ],
+  [
+    "暂时读到这里，新的故事还在路上。",
+    "今はここまで。新しい物語をお楽しみに。",
+    "You're all caught up. More stories are on the way."
+  ],
+  [
+    "查看更多回复",
+    "返信をさらに表示",
+    "Show more replies"
+  ],
+  [
+    "已提交，等待人工审核。",
+    "送信しました。スタッフの審査をお待ちください。",
+    "Submitted for review."
+  ],
+  [
+    "分享失败，请重试",
+    "共有できませんでした。もう一度お試しください。",
+    "Could not share. Try again."
+  ],
+  [
+    "解绑 GitHub",
+    "GitHub の連携を解除",
+    "Unlink GitHub"
+  ],
+  [
+    "绑定 GitHub 账号",
+    "GitHub アカウントを連携",
+    "Link GitHub account"
+  ],
+  [
+    "主页链接已复制",
+    "プロフィールのリンクをコピーしました",
+    "Profile link copied"
+  ],
+  [
+    "请复制主页链接",
+    "プロフィールのリンクをコピーしてください",
+    "Copy your profile link"
+  ],
+  [
+    "筛选、排序和主题分布仅涵盖本页展示的文章。",
+    "絞り込み、並べ替え、トピックの分布はこのページの記事のみが対象です。",
+    "Filters, sorting and the topic breakdown apply only to the articles shown on this page."
+  ],
+  [
+    "复制主页链接",
+    "プロフィールのリンクをコピー",
+    "Copy profile link"
+  ],
+  [
+    "搜索标题或摘要",
+    "タイトルや要約を検索",
+    "Search titles or summaries"
+  ],
+  [
+    "月见八千代 · 角色与音乐",
+    "月見ヤチヨ · 登場人物と音楽",
+    "Tsukimi Yachiyo · Characters and music"
+  ],
+  [
+    "重新加载角色",
+    "キャラクターを再読み込み",
+    "Reload character"
+  ],
+  [
+    "必填",
+    "必須",
+    "Required"
+  ],
+  [
+    "选填",
+    "任意",
+    "Optional"
+  ],
+  [
+    "复制内容",
+    "内容をコピー",
+    "Copy content"
+  ],
+  [
+    "启用二次验证",
+    "2 段階認証を有効にする",
+    "Enable two-factor authentication"
+  ],
+  [
+    "验证码或恢复码",
+    "認証コードまたは復旧コード",
+    "Verification or recovery code"
+  ],
+  [
+    "请输入验证码或恢复码",
+    "認証コードまたは復旧コードを入力してください",
+    "Enter a verification or recovery code"
+  ],
+  [
+    "此设备暂不支持语音输入，可以用输入法自带的语音键。",
+    "この端末の音声入力には対応していません。キーボードの音声入力をご利用ください。",
+    "Voice input is unavailable on this device. Try the microphone on your keyboard."
+  ],
+  [
+    "无法使用麦克风或语音识别，请检查设备权限。",
+    "マイクと音声認識の権限を確認してください。",
+    "Check your microphone and speech recognition permissions."
+  ],
+  [
+    "语音输入没有成功，请再试一次。",
+    "音声を認識できませんでした。もう一度お試しください。",
+    "Voice input failed. Please try again."
+  ],
+  [
+    "语音输入正在使用中。",
+    "音声入力を使用中です。",
+    "Voice input is already in use."
   ]
 ]

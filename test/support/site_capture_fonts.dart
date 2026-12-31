@@ -3,6 +3,14 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 Future<void> loadSiteCaptureFonts() async {
+  for (final entry in {
+    'Outfit': 'outfit',
+    for (var i = 1; i <= 3; i++) 'TsukiSC$i': 'tsuki-sc-$i',
+  }.entries) {
+    await (FontLoader(entry.key)
+          ..addFont(rootBundle.load('assets/edition/type/${entry.value}.ttf')))
+        .load();
+  }
   final override = const String.fromEnvironment('QA_SANS_FONT');
   final sans = override.isNotEmpty
       ? File(override)

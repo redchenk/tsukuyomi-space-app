@@ -7,6 +7,8 @@ import '../../core/site_localization.dart';
 import '../site/site_widgets.dart';
 import 'room_controller.dart';
 import 'room_page.dart';
+import 'room_transcript.dart';
+import '../site/content_page_shell.dart';
 
 class SharedRoomPage extends StatefulWidget {
   const SharedRoomPage({
@@ -80,6 +82,7 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
     setState(() {
       _loading = true;
       _error = '';
+      _share = {};
     });
     try {
       final response = await (widget.controller.site as SiteDataService)
@@ -92,7 +95,8 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
         return;
       }
       _share = mapOf(response['data']);
-      if (_share['assistantMessage'] is! String ||
+      if (_share['userMessage'] is! String ||
+          _share['assistantMessage'] is! String ||
           _share['shareKey'] != widget.shareKey) {
         throw const FormatException('分享内容不可用');
       }
@@ -101,7 +105,7 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
       }
     } catch (e) {
       if (mounted && epoch == _epoch && owner == _owner) {
-        setState(() => _error = '$e');
+        setState(() => _error = '暂时无法查看这段分享');
       }
     } finally {
       if (mounted && epoch == _epoch) setState(() => _loading = false);
@@ -145,37 +149,22 @@ class _SharedRoomPageState extends State<SharedRoomPage> {
       );
     }
     if (!widget.continueInRoom) {
-      return Scaffold(
-        appBar: AppBar(title: const SiteText('公开对话片段')),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              Text(
-                textOf(_share, 'title'),
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              for (final (speaker, message) in [
-                (textOf(_share, 'author', '访客'), textOf(_share, 'userMessage')),
-                ('八千代', textOf(_share, 'assistantMessage')),
-              ]) ...[
-                const SizedBox(height: 20),
-                Text(speaker, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                SelectableText(message),
-              ],
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => widget.onGo(
-                  '/room/shared/${Uri.encodeComponent(widget.shareKey)}?continue=1',
-                ),
-                child: const SiteText('在房间继续对话'),
-              ),
-              TextButton(
-                onPressed: () => widget.onGo('/hub'),
-                child: const SiteText('返回大厅'),
-              ),
-            ],
+      return ContentPageShell(
+        controller: widget.controller,
+        title: '对话分享',
+        onGo: widget.onGo,
+        onTheme: widget.onTheme,
+        maxWidth: 850,
+        onRefresh: _load,
+        child: PublicRoomTranscript(
+          key: ValueKey((widget.shareKey, _owner)),
+          user: textOf(_share, 'userMessage'),
+          host: textOf(_share, 'assistantMessage'),
+          title: textOf(_share, 'title'),
+          author: textOf(_share, 'author'),
+          onGo: widget.onGo,
+          onContinue: () => widget.onGo(
+            '/room/shared/${Uri.encodeComponent(widget.shareKey)}?continue=1',
           ),
         ),
       );

@@ -94,10 +94,18 @@ void main() {
   test('exact website seasonal tokens and semantic status colors', () {
     const light = SitePalette(false, season: SiteSeason.autumn),
         dark = SitePalette(true, season: SiteSeason.winter);
-    expect(light.background, const Color(0xfffbf7f1));
-    expect(light.primary, const Color(0xff97562b));
-    expect(dark.primary, const Color(0xff4f6897));
-    expect(dark.accent, const Color(0xffb4c9f4));
+    expect(light.background, const Color(0xfffafafb));
+    expect(light.primary, const Color(0xff22242b));
+    expect(dark.primary, const Color(0xffedf1f9));
+    expect(dark.accent, const Color(0xff72ddd8));
+    expect(
+      const SitePalette(false, newYear: true).primary,
+      const Color(0xff992c32),
+    );
+    expect(
+      const SitePalette(true, newYear: true).accent,
+      const Color(0xffffad95),
+    );
     for (final season in SiteSeason.values) {
       expect(
         SitePalette(false, season: season).success,

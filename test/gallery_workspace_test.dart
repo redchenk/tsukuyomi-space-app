@@ -44,6 +44,29 @@ class _GallerySite extends FakeSite implements SiteDataService {
   ]) async {
     final uri = Uri.parse(path);
     requests.add(uri);
+    if (uri.path == '/api/content-analysis/topics/gallery') {
+      return {
+        'success': true,
+        'data': [
+          {'name': '八千代', 'count': 3},
+        ],
+      };
+    }
+    if (uri.path == '/api/content-analysis/status') {
+      return {
+        'success': true,
+        'data': {'enabled': false},
+      };
+    }
+    if (uri.path == '/api/assets/gallery-likes') {
+      return {'success': true, 'data': []};
+    }
+    if (uri.path.endsWith('/comments')) {
+      return {
+        'success': true,
+        'data': {'items': [], 'total': 0},
+      };
+    }
     if (uri.path == '/api/user/profile') {
       return {
         'success': true,
@@ -125,29 +148,42 @@ void main() {
     'gallery filters, tags, search and sort use source API and reset page',
     (tester) async {
       final (:site, :room) = await _mount(tester);
-      expect(site.requests, hasLength(1));
-      expect(site.requests.single.queryParameters, {
-        'page': '1',
-        'limit': '12',
-        'search': '',
-        'category': '',
-        'sort': 'latest',
-      });
+      expect(
+        site.requests
+            .where((r) => r.path == '/api/assets/gallery')
+            .single
+            .queryParameters,
+        {
+          'page': '1',
+          'limit': '12',
+          'search': '',
+          'category': '',
+          'sort': 'latest',
+        },
+      );
+      await _tap(tester, const Key('gallery-sort'));
       await _tap(tester, const Key('gallery-filter-wallpaper'));
       expect(site.requests.last.queryParameters['category'], 'wallpaper');
       expect(site.requests.last.queryParameters['search'], '');
-      await tester.enterText(find.byKey(const Key('gallery-search')), 'moon');
+      final search = find.byKey(const Key('gallery-search'));
+      final idleWidth = tester.getSize(search).width;
+      await _tap(tester, const Key('gallery-search'));
+      expect(tester.getSize(search).width, greaterThan(idleWidth));
+      expect(find.byKey(const Key('gallery-sort')), findsNothing);
+      await tester.enterText(search, 'moon');
+      await tester.pump();
       await _tap(tester, const Key('gallery-search-submit'));
+      expect(tester.getSize(search).width, idleWidth);
       expect(site.requests.last.queryParameters['search'], 'moon');
       expect(site.requests.last.queryParameters['category'], 'wallpaper');
       await _tap(tester, const Key('gallery-sort'));
-      await tester.tap(find.text('最早上传').last);
+      await tester.tap(find.byKey(const Key('gallery-sort-oldest')));
       await tester.pumpAndSettle();
       expect(site.requests.last.queryParameters['sort'], 'oldest');
-      await _tap(tester, const Key('gallery-tags'));
-      await tester.tap(find.text('八千代').last);
+      await tester.tap(find.text('八千代').first);
       await tester.pumpAndSettle();
       expect(site.requests.last.queryParameters['search'], '八千代');
+      expect(site.requests.last.queryParameters['tag'], '八千代');
       expect(site.requests.last.queryParameters['category'], '');
       expect(site.requests.last.queryParameters['page'], '1');
       expect(room.account, isNull);
@@ -162,9 +198,21 @@ void main() {
       final requests = site.requests.length;
       await tester.pump(const Duration(minutes: 2));
       expect(site.requests, hasLength(requests));
+      await _tap(tester, const Key('gallery-sort'));
       await _tap(tester, const Key('gallery-random'));
-      expect(site.requests.last.path, '/api/assets/gallery/public');
-      expect(site.requests.last.queryParameters['random'], '1');
+      expect(
+        site.requests
+            .where((r) => r.path == '/api/assets/gallery/public')
+            .single
+            .queryParameters['random'],
+        '1',
+      );
+      expect(
+        site.requests.any(
+          (r) => r.path == '/api/assets/gallery/random/comments',
+        ),
+        isTrue,
+      );
       expect(find.byKey(const Key('gallery-viewer')), findsOneWidget);
       expect(find.byKey(const Key('gallery-viewer-next')), findsNothing);
       expect(find.text('Moon random'), findsOneWidget);
@@ -181,9 +229,12 @@ void main() {
   ) async {
     final (:site, :room) = await _mount(tester);
     site.delayedWallpapers = Completer();
+    await tester.tap(find.byKey(const Key('gallery-sort')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('gallery-filter-wallpaper')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('gallery-filter-screenshot')));
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.tap(find.byKey(const Key('gallery-filter-still')));
     await tester.pumpAndSettle();
     site.delayedWallpapers!.complete(_list([_asset('stale')]));
     await tester.pumpAndSettle();
@@ -240,7 +291,13 @@ void main() {
     'account logout dismisses private gallery preview and clears its image cards',
     (tester) async {
       final (:site, :room) = await _mount(tester, manage: true);
-      expect(site.requests.last.queryParameters['scope'], 'mine');
+      expect(
+        site.requests
+            .where((r) => r.path == '/api/assets/gallery')
+            .single
+            .queryParameters['scope'],
+        'mine',
+      );
       await _tap(tester, const Key('gallery-preview-1'));
       await room.logout();
       await tester.pumpAndSettle();
@@ -256,8 +313,10 @@ void main() {
       final (:site, :room) = await _mount(tester, width: 1440);
       expect(find.byKey(const Key('gallery-grid-4')), findsOneWidget);
       final requests = site.requests.length;
+      await _tap(tester, const Key('gallery-sort'));
       await _tap(tester, const Key('gallery-columns-3'));
       expect(find.byKey(const Key('gallery-grid-3')), findsOneWidget);
+      await _tap(tester, const Key('gallery-sort'));
       await _tap(tester, const Key('gallery-columns-4'));
       expect(find.byKey(const Key('gallery-grid-4')), findsOneWidget);
       expect(site.requests, hasLength(requests));

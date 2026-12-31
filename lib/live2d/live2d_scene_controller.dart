@@ -88,6 +88,15 @@ class Live2DSceneController {
       ..rasterPixelBudget = effectiveRasterBudget;
   }
 
+  void detach() {
+    active = false;
+    _resetClock();
+    painter?.dispose();
+    model?.dispose();
+    painter = null;
+    model = null;
+  }
+
   void attach(Live2DModel value) {
     ticker.stop();
     _resetClock();

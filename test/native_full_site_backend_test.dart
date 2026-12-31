@@ -316,10 +316,11 @@ void main() {
         }
       }
       await superClient.request(_site, 'POST', '/api/admin/logout');
-      // Original site intentionally retains the paired ordinary site session.
-      // ensureSiteUserForAdmin pairs a terminal administrator with a site
-      // administrator. The terminal role remains super_admin independently.
-      expect((await superClient.me(_site)).role, 'admin');
+      // The December website pairs both cookies. Either logout route revokes
+      // both sessions, including the site administrator created by login.
+      expect(superClient.cookie, isNull);
+      await expectLater(superClient.me(_site), throwsA(status(401)));
+      await expectLater(terminal.data('GET', '/me'), throwsA(status(401)));
       await terminalStaff.request(_site, 'POST', '/api/admin/logout');
     });
 

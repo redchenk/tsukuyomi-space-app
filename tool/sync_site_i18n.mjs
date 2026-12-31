@@ -21,18 +21,51 @@ function flatten(value, prefix = '', target = {}) {
   return target;
 }
 const extras = {};
+const letters = vm.runInNewContext(strip(read('../data/driftCopy.js'))+';driftCopy', {}, {timeout:1000});
 const interfaceCopy = JSON.parse(fs.readFileSync(path.join(root, 'src/frontend/i18n/interface-catalog.json'), 'utf8'));
 const nativeCopy = JSON.parse(fs.readFileSync('tool/native_ui_copy.json','utf8'));
+const roomStatus = JSON.parse(fs.readFileSync('tool/ui/room_status.json','utf8'));
+const fields = (message) => (message.match(/\{\w+\}/g) ?? []).sort().join('|');
+for (const [key, labels] of Object.entries(roomStatus)) {
+  if (labels.length !== 3 || labels.some(value => !value?.trim() || fields(value) !== fields(labels[0]))) {
+    throw new Error('Incomplete memory status translation ' + key);
+  }
+}
+const nativeKeys = new Set();
+for (const [zh,ja,en] of nativeCopy) {
+  const text = zh.replaceAll('\\n','\n');
+  if (nativeKeys.has(text)) throw new Error('Duplicate native label ' + zh);
+  if (!ja?.trim() || !en?.trim()) throw new Error('Untranslated native label ' + zh);
+  nativeKeys.add(text);
+}
 const growth = fs.readFileSync(path.join(root, 'src/frontend/pages/GrowthPage.vue'), 'utf8');
 const growthCopy = growth.slice(growth.indexOf('const copy ='), growth.indexOf('const localizedLevelTitles ='));
 const growthLevels = growth.slice(growth.indexOf('const localizedLevelTitles ='), growth.indexOf('const levelTitle ='));
 const growthLabels = growth.slice(growth.indexOf('function taskText('), growth.indexOf('function setState('));
+const taskKeys = ['checkin', 'daily_share', 'daily_article_engage', 'daily_stage_visit',
+  'daily_article_publish', 'daily_plaza_engage', 'daily_pixel_engage', 'daily_gallery_upload',
+  'daily_kaguya_run', 'daily_drift_prompt', 'daily_chatroom'];
+const eventKeys = [...taskKeys, 'daily_chat', 'referral_joined', 'referral_invite',
+  'article_view', 'article_like', 'article_bookmark', 'article_history'];
 for (const language of ['zh','ja','en']) {
-  const growthData = vm.runInNewContext(`(function(){${growthCopy};${growthLevels};${growthLabels};return {copy,levels:localizedLevelTitles[props.lang],tasks:Object.fromEntries(['checkin','daily_share','daily_article_publish','daily_plaza_engage','daily_pixel_engage','daily_gallery_upload','daily_kaguya_run'].map(key=>[key,taskText({key})])),events:Object.fromEntries(['checkin','daily_chat','daily_share','daily_article_publish','daily_plaza_engage','daily_pixel_engage','daily_gallery_upload','daily_kaguya_run','referral_joined','referral_invite','article_view','article_like','article_bookmark','article_history'].map(key=>[key,eventText({key})]))};})()`, {props:{lang:language},computed:fn=>fn()}, {timeout:1000});
+  const growthData = vm.runInNewContext(`(function(){
+    ${growthCopy};${growthLevels};${growthLabels};
+    return {
+      copy, levels: localizedLevelTitles[props.lang],
+      tasks: Object.fromEntries(taskKeys.map(key => [key, taskText({key})])),
+      events: Object.fromEntries(eventKeys.map(key => [key, eventText({key})])),
+    };
+  })()`, {props:{lang:language}, computed:fn=>fn(), driftCopy: letters, taskKeys, eventKeys}, {timeout:1000});
+  for (const [key, value] of [...Object.entries(growthData.tasks), ...Object.entries(growthData.events)]) {
+    if (!value?.trim()) throw new Error(`Missing growth label ${language}.${key}`);
+  }
   extras[language] = {
     ...flatten(navigationCopy[language], 'navigation'),
     ...flatten(petData.COPY[language], 'guide'),
     ...Object.fromEntries(petData.GUIDES.flatMap(item => item[language].map((value,index) => [`guide.pages.${item.key}.${index}`,value]))),
+    ...flatten(letters[language],'drift'),
+    ...Object.fromEntries(Object.entries(roomStatus).map(([key, values]) =>
+      ['memoryStatus.' + key, values[['zh', 'ja', 'en'].indexOf(language)]])),
     ...flatten(growthData.copy, 'growth'),
     ...flatten(growthData.levels, 'growth.levels'),
     ...flatten(growthData.tasks, 'growth.tasks'),
@@ -42,6 +75,11 @@ for (const language of ['zh','ja','en']) {
     const key = `sourceUi.${crypto.createHash('sha1').update(source).digest('hex').slice(0,12)}`;
     extras[language][key] = language === 'zh' ? source : (locales[language] || source);
   }
+  extras[language]['growth.articleHint'] = {
+    zh:'打开任意文章，点击点赞或收藏即可完成。',
+    ja:'記事を開き、いいねか保存を押すと達成できます。',
+    en:'Open any article, then click Like or Bookmark to complete.',
+  }[language];
   for (const [zh,ja,en] of nativeCopy) {
     const key = `nativeUi.${crypto.createHash('sha1').update(zh).digest('hex').slice(0,12)}`;
     extras[language][key] = ({zh,ja,en})[language].replaceAll('\\n','\n');
@@ -69,6 +107,7 @@ for (const language of ['zh','ja','en']) {
   extras[language].nativeLive2dFrameRate = {zh:'角色帧率',ja:'キャラクターのフレームレート',en:'Character frame rate'}[language];
   extras[language].nativeLive2dFrameAuto = {zh:'自动（电脑 60 / 手机 30）',ja:'自動（PC 60 / モバイル 30）',en:'Automatic (desktop 60 / mobile 30)'}[language];
   extras[language].nativeLive2dPerformanceHint = {zh:'所有模式使用 2048 纹理。自动模式限制绘制开销；细节优先提高绘制预算，省电模式进一步降低负载。角色不跟随鼠标；隐藏页面、后台或最小化时暂停。',ja:'すべてのモードで 2048 テクスチャを使用します。自動モードは描画負荷を制限し、ディテール優先は描画予算を増やし、省電力は負荷をさらに軽減します。マウス追従は無効です。非表示、バックグラウンド、最小化時は停止します。',en:'All modes use 2048 textures. Automatic limits rendering cost; detail priority increases the drawing budget, while power saving reduces it further. Mouse tracking is disabled. Hidden pages, background apps and minimized windows pause the character.'}[language];
+  extras[language].nativeProfileJoinedAt = {zh:'加入于 {date}',ja:'登録日 {date}',en:'Joined {date}'}[language];
   extras[language].nativeAssetPagination = {zh:'{total} 项 · 第 {page} / {pages} 页',ja:'{total}件 · {page} / {pages}ページ',en:'{total} items · Page {page} / {pages}'}[language];
 }
 const literal = value => JSON.stringify(value).replaceAll('$', '\\$');

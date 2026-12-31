@@ -117,8 +117,8 @@ void main() {
         .widget<Text>(find.text('theme fixture error'))
         .style!
         .color;
-    expect(light, const Color(0xff202b46));
-    expect(dark, const Color(0xffedf0f7));
+    expect(light, const Color(0xff20232b));
+    expect(dark, const Color(0xfff1f3fa));
     expect(dark, isNot(light));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

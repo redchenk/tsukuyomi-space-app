@@ -45,6 +45,10 @@ class _CurrentSite extends FakeSite implements SiteDataService {
   ]) async {
     final uri = Uri.parse(path.replaceFirst(RegExp(r'^/api/live/\d+'), '/api'));
     calls.add(uri);
+    if (uri.path == '/api/articles/discovery/session') {
+      expect(method, 'POST');
+      return {'success': true, 'data': {}};
+    }
     expect(method, 'GET');
     final Object data;
     switch (uri.path) {
@@ -87,6 +91,8 @@ class _CurrentSite extends FakeSite implements SiteDataService {
         data = messages;
       case '/api/stats':
         data = {'messages': 4, 'articles': 18};
+      case '/api/content-analysis/topics/plaza':
+        data = <Map<String, dynamic>>[];
       case '/api/messages/topics':
         data = [
           {'topic': '月读', 'count': 1},
@@ -241,7 +247,7 @@ void main() {
         'q': '月',
       };
       expect(result.site.lastArticleRequest.queryParameters, expected);
-      final article = find.text('保留筛选条件的文章');
+      final article = find.text('保留筛选条件的文章').first;
       await tester.ensureVisible(article);
       await tester.tap(article);
       await tester.pumpAndSettle();
@@ -462,7 +468,9 @@ void main() {
     'plaza replied filter sorts reply count before actual creation time',
     (tester) async {
       await _mountSite(tester, '/plaza');
-      await tester.tap(find.text('有回复'));
+      await tester.tap(find.byKey(const Key('plaza-sort')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('plaza-sort-replied')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('site-message-1')),
@@ -494,6 +502,9 @@ void main() {
 
   testWidgets('plaza friend links entry navigates natively', (tester) async {
     final result = await _mountSite(tester, '/plaza');
+    await tester.ensureVisible(find.text('广场周边'));
+    await tester.tap(find.text('广场周边'));
+    await tester.pumpAndSettle();
     final entry = find.byKey(const Key('plaza-friend-links'));
     await tester.ensureVisible(entry);
     await tester.tap(entry);
@@ -520,7 +531,10 @@ void main() {
     expect(find.byKey(const Key('site-message-2')), findsNothing);
     // The source "mine" filter opens authentication for guests rather than
     // changing the wall to an empty private feed.
-    final mine = find.widgetWithText(ChoiceChip, '我的');
+    await tester.ensureVisible(find.byKey(const Key('plaza-sort')));
+    await tester.tap(find.byKey(const Key('plaza-sort')));
+    await tester.pumpAndSettle();
+    final mine = find.byKey(const Key('plaza-sort-mine'));
     await tester.ensureVisible(mine);
     await tester.tap(mine);
     await tester.pumpAndSettle();

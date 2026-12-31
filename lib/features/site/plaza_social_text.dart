@@ -8,10 +8,12 @@ class PlazaSocialText extends StatefulWidget {
   const PlazaSocialText({
     super.key,
     required this.content,
+    this.style,
     required this.onMention,
     required this.onTopic,
   });
   final String content;
+  final TextStyle? style;
   final ValueChanged<String> onMention, onTopic;
   @override
   State<PlazaSocialText> createState() => _PlazaSocialTextState();
@@ -83,6 +85,6 @@ class _PlazaSocialTextState extends State<PlazaSocialText> {
   @override
   Widget build(BuildContext context) => SelectableText.rich(
     TextSpan(children: _spans),
-    style: const TextStyle(height: 1.7),
+    style: widget.style ?? const TextStyle(height: 1.7),
   );
 }

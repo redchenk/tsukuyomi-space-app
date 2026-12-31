@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../core/site_theme.dart';
 import '../../core/official_api.dart';
 import '../../core/payments.dart';
 import '../../core/site_client.dart';
 import '../room/room_controller.dart';
 import '../room/deepseek_tariff.dart';
 import 'login_dialog.dart';
+import 'account_frame.dart';
+import 'site_icon.dart';
+import '../../core/site_localization.dart';
 import 'native_site_shell.dart';
 import 'official_service_admin.dart';
 import 'official_tts_history.dart';
@@ -20,12 +24,14 @@ class PaymentsPage extends StatefulWidget {
     required this.onGo,
     this.onTheme,
     this.orderId,
+    this.section = '',
     this.launcher,
   });
   final RoomController controller;
   final ValueChanged<String> onGo;
   final VoidCallback? onTheme;
   final String? orderId;
+  final String section;
   final AlipayCheckoutLauncher? launcher;
   @override
   State<PaymentsPage> createState() => _PaymentsPageState();
@@ -92,6 +98,7 @@ class _PaymentsPageState extends State<PaymentsPage>
     _timer?.cancel();
     _requestKeys.clear();
     _current = null;
+    _masked = false;
     _wallet = {};
     _orders = {};
     _dashboard = {};
@@ -112,6 +119,7 @@ class _PaymentsPageState extends State<PaymentsPage>
   void dispose() {
     _epoch++;
     _timer?.cancel();
+    _scroll.dispose();
     _month.dispose();
     c.removeListener(_changed);
     WidgetsBinding.instance.removeObserver(this);
@@ -172,6 +180,14 @@ class _PaymentsPageState extends State<PaymentsPage>
     ]);
     if (!mounted || epoch != _epoch) return;
     setState(() => _loading = false);
+    if (initial &&
+        authenticated &&
+        widget.orderId == null &&
+        _sections.containsKey(widget.section)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (valid(epoch)) _jump(widget.section);
+      });
+    }
     if (initial &&
         authenticated &&
         widget.orderId != null &&
@@ -363,7 +379,9 @@ class _PaymentsPageState extends State<PaymentsPage>
     String title,
     List<Widget> children, {
     String subtitle = '',
+    String? anchor,
   }) => NativeSiteSection(
+    key: _sections[anchor],
     title: title,
     subtitle: subtitle,
     child: Column(
@@ -390,6 +408,229 @@ class _PaymentsPageState extends State<PaymentsPage>
     return date?.toLocal().toString().split('.').first ?? '';
   }
 
+  final _scroll = ScrollController();
+  static const _destinations = {
+    'topup': '充值',
+    'orders': '我的订单',
+    'models': '直供模型',
+    'usage': '用量账单',
+  };
+  final _sections = {
+    for (final id in _destinations.keys)
+      id: GlobalKey(debugLabel: 'payment-$id'),
+  };
+  void _jump(String section) {
+    final target = _sections[section]?.currentContext;
+    if (target == null || !authenticated) return;
+    Scrollable.ensureVisible(
+      target,
+      alignment: .02,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 280),
+      curve: Curves.easeOut,
+    );
+  }
+
+  Widget _navigation() {
+    final p = SitePalette.of(context);
+    final mobile = MediaQuery.sizeOf(context).width < 768;
+    return Semantics(
+      container: true,
+      label: siteTranslate(context, '支付中心导航'),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 24),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: p.soft,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: box.maxWidth),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  for (final entry in _destinations.entries)
+                    TextButton(
+                      key: ValueKey('payment-link-${entry.key}'),
+                      onPressed: () => _jump(entry.key),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(44, 38),
+                        foregroundColor: p.ink,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: mobile ? 7 : 13,
+                          vertical: 6,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: SiteText(
+                        entry.value,
+                        style: TextStyle(fontSize: mobile ? 13 : 14),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _topupHeading() {
+    final p = SitePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'TOP UP & SERVICES',
+                style: TextStyle(
+                  color: p.coral,
+                  letterSpacing: 1.2,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SiteText(
+                '充值与服务',
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          SiteText('支付宝安全支付', style: TextStyle(color: p.muted, fontSize: 13)),
+        ],
+      ),
+    );
+  }
+
+  bool _masked = false;
+  Widget _walletOverview() {
+    String amount(String field) =>
+        _masked ? '••••••' : '¥${moneyAtoms(_wallet[field])}';
+    return AccountScenery(
+      name: 'sea',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            children: [
+              const SiteText(
+                '网站可用余额',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              IconButton(
+                key: const Key('wallet-visibility'),
+                tooltip: siteTranslate(context, _masked ? '显示余额' : '隐藏余额'),
+                onPressed: () => setState(() => _masked = !_masked),
+                icon: SiteIcon(
+                  _masked ? 'eyeOff' : 'eye',
+                  size: 18,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            _masked
+                ? '••••••'
+                : _wallet['unlimited'] == true
+                ? siteTranslate(context, '不限额度')
+                : amount('available_atoms'),
+            key: const Key('wallet-available'),
+            style: TextStyle(
+              fontSize: (MediaQuery.sizeOf(context).width * .0375).clamp(
+                30,
+                54,
+              ),
+              fontWeight: FontWeight.w600,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SiteText(
+            _wallet['unlimited'] == true
+                ? '超级管理员免扣余额，用量照常记录。'
+                : '充值到账后，可直接在 Room 使用站内直供。',
+            style: const TextStyle(fontSize: 13, height: 1.6),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const Key('wallet-topup'),
+              onPressed: () => _jump('topup'),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: const Color(0x780f1837),
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white38),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+              iconAlignment: IconAlignment.end,
+              label: const SiteText('查看充值选项', style: TextStyle(fontSize: 13.5)),
+              icon: const SiteIcon(
+                'chevronRight',
+                size: 15,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 20,
+            runSpacing: 10,
+            children: [
+              for (final entry in const [
+                ('账面余额', 'balance_atoms'),
+                ('待结算冻结', 'held_atoms'),
+              ])
+                Wrap(
+                  spacing: 7,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SiteText(
+                      entry.$1,
+                      style: const TextStyle(fontSize: 13, height: 1.7),
+                    ),
+                    Text(
+                      amount(entry.$2),
+                      style: const TextStyle(fontSize: 13, height: 1.7),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 26),
+          const SiteText(
+            '全站共用一份余额，冻结金额尚未扣费。',
+            style: TextStyle(fontSize: 13, height: 1.7),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => NativeSiteShell(
     controller: c,
@@ -397,266 +638,273 @@ class _PaymentsPageState extends State<PaymentsPage>
     onGo: widget.onGo,
     onTheme: widget.onTheme,
     onRefresh: _load,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          '充值、订单与聊天用量',
-          style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 16),
-        if (_error.isNotEmpty)
-          Text(
-            _error,
-            key: const Key('payment-error'),
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        if (_loading) const LinearProgressIndicator(),
-        if (!authenticated)
-          _section('登录后查看支付中心', [
-            const Text('充值、余额和用量均关联到你的月读空间账号。'),
-            _button('登录月读空间', () => showSiteLogin(context, c)),
-          ])
-        else ...[
-          if (_wallet.isNotEmpty)
-            _section('网站统一余额', [
-              Text(
-                _wallet['unlimited'] == true
-                    ? '不限额度'
-                    : '¥${moneyAtoms(_wallet['available_atoms'])}',
-                style: const TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              _money('账面余额', _wallet['balance_atoms']),
-              _money('待结算冻结', _wallet['held_atoms']),
-              Text(
-                _wallet['unlimited'] == true
-                    ? '超级管理员免扣余额，用量照常记录。'
-                    : '全站共用一份余额，冻结金额尚未扣费。',
-              ),
-            ]),
-          if (_current != null)
-            _section(paymentStatus(_current!), [
-              Text('${_current!['title']} · ¥${_current!['amount']}'),
-              SelectableText('${_current!['id']}'),
-              if (_current!['walletCredited'] == true)
-                Text('已充值 ¥${_current!['walletCreditAmount']} 到网站余额。'),
-              if (_current!['status'] == 'pending')
-                const Text('付款后会自动核对结果。返回应用后若未更新，请手动核对。'),
-              if (_current!['channel'] == 'app' &&
-                  _current!['status'] == 'pending')
-                const Text('这是旧版 App 支付订单，请先核对支付结果。确认未付款后，可重新选择商品使用网页收银台。'),
-              if (_current!['channel'] != 'app' &&
-                  _catalog['enabled'] == true &&
-                  _current!['status'] == 'pending' &&
-                  _current!['expired'] != true)
-                _button(
-                  '前往支付宝付款',
-                  () => _run('pay', (epoch) => _pay(_current!, epoch)),
-                ),
-              if (_current!['status'] != 'paid') _button('核对支付结果', _refresh),
-            ]),
-          _section('充值与服务', [
-            if (_catalog['enabled'] != true) const Text('在线收款暂未开放，已有订单仍可查看。'),
-            for (final product in rows(_catalog['products']))
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '${product['title']}',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
+    scrollController: _scroll,
+    child: AccountFrame(
+      path: '/payments',
+      scroll: _scroll,
+      onGo: widget.onGo,
+      actions: TextButton.icon(
+        onPressed: () => widget.onGo('/room'),
+        icon: const SiteIcon('arrowUpRight', size: 15),
+        iconAlignment: IconAlignment.end,
+        label: const SiteText('前往房间'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error.isNotEmpty)
+            Text(
+              _error,
+              key: const Key('payment-error'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          if (_loading) const LinearProgressIndicator(),
+          if (!authenticated)
+            _section('登录后查看支付中心', [
+              const Text('充值、余额和用量均关联到你的月读空间账号。'),
+              _button('登录月读空间', () => showSiteLogin(context, c)),
+            ])
+          else ...[
+            if (_wallet.isNotEmpty) _walletOverview(),
+            _navigation(),
+            if (_current != null)
+              _section(paymentStatus(_current!), [
+                Text('${_current!['title']} · ¥${_current!['amount']}'),
+                SelectableText('${_current!['id']}'),
+                if (_current!['walletCredited'] == true)
+                  Text('已充值 ¥${_current!['walletCreditAmount']} 到网站余额。'),
+                if (_current!['status'] == 'pending')
+                  const Text('付款后会自动核对结果。返回应用后若未更新，请手动核对。'),
+                if (_current!['channel'] == 'app' &&
+                    _current!['status'] == 'pending')
+                  const Text('这是旧版 App 支付订单，请先核对支付结果。确认未付款后，可重新选择商品使用网页收银台。'),
+                if (_current!['channel'] != 'app' &&
+                    _catalog['enabled'] == true &&
+                    _current!['status'] == 'pending' &&
+                    _current!['expired'] != true)
+                  _button(
+                    '前往支付宝付款',
+                    () => _run('pay', (epoch) => _pay(_current!, epoch)),
+                  ),
+                if (_current!['status'] != 'paid') _button('核对支付结果', _refresh),
+              ]),
+            Padding(
+              key: _sections['topup'],
+              padding: const EdgeInsets.only(bottom: 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _topupHeading(),
+                  if (_catalog['enabled'] != true)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(18),
+                        child: SiteText('在线收款暂未开放，已有订单仍可在下方查看。'),
+                      ),
+                    )
+                  else
+                    for (final product in rows(_catalog['products']))
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '${product['title']}',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text('${product['description'] ?? ''}'),
+                              if (product['walletCredit'] == true)
+                                Text('支付成功后充值 ¥${product['price']} 到网站余额。'),
+                              Text(
+                                '¥${product['price']}',
+                                style: const TextStyle(fontSize: 24),
+                              ),
+                              _button(
+                                '使用支付宝支付',
+                                () => _purchase(product),
+                                enabled: _catalog['enabled'] == true,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      Text('${product['description'] ?? ''}'),
-                      if (product['walletCredit'] == true)
-                        Text('支付成功后充值 ¥${product['price']} 到网站余额。'),
-                      Text(
-                        '¥${product['price']}',
-                        style: const TextStyle(fontSize: 24),
-                      ),
-                      _button(
-                        '使用支付宝支付',
-                        () => _purchase(product),
-                        enabled: _catalog['enabled'] == true,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ]),
-          _section('我的订单', [
-            _button('刷新订单与余额', () => _run('history', _history)),
-            if (rows(_orders['items']).isEmpty) const Text('暂无订单。'),
-            for (final order in rows(_orders['items']))
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('${order['title']} · ¥${order['amount']}'),
-                      Text(
-                        '${paymentStatus(order)} · ${_date(order['createdAt'])}',
-                      ),
-                      SelectableText('${order['id']}'),
-                      _button('查看并核对', () {
-                        setState(() => _current = order);
-                        _polls = 0;
-                        unawaited(_refresh());
-                      }),
-                    ],
-                  ),
-                ),
-              ),
-            if ((_orders['totalPages'] as int? ?? 1) > 1)
-              Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  _button(
-                    '上一页',
-                    () => _run(
-                      'history',
-                      (e) => _history(e, page: (_orders['page'] as int) - 1),
-                    ),
-                    enabled: (_orders['page'] as int) > 1,
-                  ),
-                  Text('${_orders['page']} / ${_orders['totalPages']}'),
-                  _button(
-                    '下一页',
-                    () => _run(
-                      'history',
-                      (e) => _history(e, page: (_orders['page'] as int) + 1),
-                    ),
-                    enabled:
-                        (_orders['page'] as int) <
-                        (_orders['totalPages'] as int),
-                  ),
                 ],
               ),
-          ]),
-          OfficialTtsHistory(controller: c),
-          _section('站内直供', [
-            if (_officialLoading) const LinearProgressIndicator(),
-            if (_officialError.isNotEmpty) Text(_officialError),
-            _button(
-              '刷新模型与用量',
-              () => _loadOfficial(_epoch),
-              enabled: !_officialLoading,
             ),
-            if (_dashboard.isEmpty && !_officialLoading)
-              const Text('模型用量暂不可用，充值与订单仍可独立使用。'),
-            for (final model in rows(_dashboard['models']))
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '${model['id']}',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
+            _section('我的订单', [
+              _button('刷新订单与余额', () => _run('history', _history)),
+              if (rows(_orders['items']).isEmpty) const Text('暂无订单。'),
+              for (final order in rows(_orders['items']))
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('${order['title']} · ¥${order['amount']}'),
+                        Text(
+                          '${paymentStatus(order)} · ${_date(order['createdAt'])}',
                         ),
-                      ),
-                      Text(
-                        '${model['provider']} · ${officialModelSupportsImages(model) ? '文字与图片' : '文字'} · 最多输出 ${model['max_output_tokens']} Token · ${model['enabled'] == true ? '服务已启用' : '暂未开放'}',
-                      ),
-                      if (officialModelSupportsImages(model))
-                        const Text('Room 可直接发送图片，图片与文字按实际 Token 用量统一计费。'),
-                      DeepseekTariff(model: model),
-                      if (model['price'] is Map) ...[
-                        for (final rate in {
-                          'input_uncached': '输入 · 未命中缓存',
-                          'input_cached': '输入 · 命中缓存',
-                          'output': '输出',
-                        }.entries)
-                          _money(
-                            rate.value,
-                            (model['price']['rates_per_million_money_atoms']
-                                    as Map? ??
-                                {})[rate.key],
-                          ),
-                      ] else
-                        const Text('售价尚未公布。'),
-                    ],
+                        SelectableText('${order['id']}'),
+                        _button('查看并核对', () {
+                          setState(() => _current = order);
+                          _polls = 0;
+                          unawaited(_refresh());
+                        }),
+                      ],
+                    ),
                   ),
                 ),
+              if ((_orders['totalPages'] as int? ?? 1) > 1)
+                Wrap(
+                  spacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _button(
+                      '上一页',
+                      () => _run(
+                        'history',
+                        (e) => _history(e, page: (_orders['page'] as int) - 1),
+                      ),
+                      enabled: (_orders['page'] as int) > 1,
+                    ),
+                    Text('${_orders['page']} / ${_orders['totalPages']}'),
+                    _button(
+                      '下一页',
+                      () => _run(
+                        'history',
+                        (e) => _history(e, page: (_orders['page'] as int) + 1),
+                      ),
+                      enabled:
+                          (_orders['page'] as int) <
+                          (_orders['totalPages'] as int),
+                    ),
+                  ],
+                ),
+            ], anchor: 'orders'),
+            _section('站内直供', [
+              if (_officialLoading) const LinearProgressIndicator(),
+              if (_officialError.isNotEmpty) Text(_officialError),
+              _button(
+                '刷新模型与用量',
+                () => _loadOfficial(_epoch),
+                enabled: !_officialLoading,
               ),
-            const Text('单价为每百万 Token 的人民币金额。请求接纳时锁定售价，按最终用量结算。'),
-            _button(
-              '前往聊天模型设置',
-              () => widget.onGo('/room/settings?section=llm'),
-            ),
-          ]),
-          _section('用量账单', [
-            TextField(
-              controller: _month,
-              decoration: const InputDecoration(labelText: 'UTC 账单月份（YYYY-MM）'),
-              keyboardType: TextInputType.datetime,
-              enabled: _busy.isEmpty && _account.isNotEmpty,
-            ),
-            _button('查询月账单', _statementMonth, enabled: _account.isNotEmpty),
-            const Text('按 UTC 自然月统计。余额不按月清零，账单汇总不会再次扣费。'),
-            if (_statement.isNotEmpty) ...[
-              _money('已结算消费', _statement['charged_atoms']),
-              _money('已到账充值', _statement['credited_atoms']),
-              _money('待核对冻结', _statement['pending_hold_atoms']),
-            ],
-            const SizedBox(height: 12),
-            const Text('最近使用记录', style: TextStyle(fontSize: 20)),
-            if (_dashboard.isNotEmpty && rows(_usage['items']).isEmpty)
-              const Text('暂无使用记录。'),
-            for (final item in rows(_usage['items']))
-              Card(
-                child: InkWell(
-                  onTap: () => _requestDetail('${item['request_id']}'),
+              if (_dashboard.isEmpty && !_officialLoading)
+                const Text('模型用量暂不可用，充值与订单仍可独立使用。'),
+              for (final model in rows(_dashboard['models']))
+                Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '${item['model']} · ${usageStatus(item['status'])}',
+                          '${model['id']}',
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         Text(
-                          '${_date(item['created_at'])}\n${item['request_id']}\n${item['usage'] is Map ? '输入 ${item['usage']['input_uncached']} · 缓存 ${item['usage']['input_cached']} · 输出 ${item['usage']['output']}' : '最终用量待核对'}',
+                          '${model['provider']} · ${officialModelSupportsImages(model) ? '文字与图片' : '文字'} · 最多输出 ${model['max_output_tokens']} Token · ${model['enabled'] == true ? '服务已启用' : '暂未开放'}',
                         ),
-                        Text(
-                          item['status'] == 'released'
-                              ? '未扣费'
-                              : item['billing_mode'] == 'sponsored'
-                              ? '免扣费'
-                              : item['charged_atoms'] != null
-                              ? '¥${moneyAtoms(item['charged_atoms'])}'
-                              : '尚未结算',
-                        ),
+                        if (officialModelSupportsImages(model))
+                          const Text('Room 可直接发送图片，图片与文字按实际 Token 用量统一计费。'),
+                        DeepseekTariff(model: model),
+                        if (model['price'] is Map) ...[
+                          for (final rate in {
+                            'input_uncached': '输入 · 未命中缓存',
+                            'input_cached': '输入 · 命中缓存',
+                            'output': '输出',
+                          }.entries)
+                            _money(
+                              rate.value,
+                              (model['price']['rates_per_million_money_atoms']
+                                      as Map? ??
+                                  {})[rate.key],
+                            ),
+                        ] else
+                          const Text('售价尚未公布。'),
                       ],
                     ),
                   ),
                 ),
+              const Text('单价为每百万 Token 的人民币金额。请求接纳时锁定售价，按最终用量结算。'),
+              _button(
+                '前往聊天模型设置',
+                () => widget.onGo('/room/settings?section=llm'),
               ),
-            if (_usage['next_cursor'] != null) _button('加载更多记录', _usageMore),
-          ]),
-          if ((_dashboard['me'] as Map?)?['operator'] == true)
-            OfficialServiceAdmin(
-              key: ValueKey(_account),
-              client: c.site as OfficialDataService,
-              site: c.settings.siteUrl,
-              account: _account,
-              onUpdated: () => _loadOfficial(_epoch),
-              onGo: widget.onGo,
-            ),
+            ], anchor: 'models'),
+            _section('用量账单', [
+              TextField(
+                controller: _month,
+                decoration: const InputDecoration(
+                  labelText: 'UTC 账单月份（YYYY-MM）',
+                ),
+                keyboardType: TextInputType.datetime,
+                enabled: _busy.isEmpty && _account.isNotEmpty,
+              ),
+              _button('查询月账单', _statementMonth, enabled: _account.isNotEmpty),
+              const Text('按 UTC 自然月统计。余额不按月清零，账单汇总不会再次扣费。'),
+              if (_statement.isNotEmpty) ...[
+                _money('已结算消费', _statement['charged_atoms']),
+                _money('已到账充值', _statement['credited_atoms']),
+                _money('待核对冻结', _statement['pending_hold_atoms']),
+              ],
+              const SizedBox(height: 12),
+              const Text('最近使用记录', style: TextStyle(fontSize: 20)),
+              if (_dashboard.isNotEmpty && rows(_usage['items']).isEmpty)
+                const Text('暂无使用记录。'),
+              for (final item in rows(_usage['items']))
+                Card(
+                  child: InkWell(
+                    onTap: () => _requestDetail('${item['request_id']}'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '${item['model']} · ${usageStatus(item['status'])}',
+                          ),
+                          Text(
+                            '${_date(item['created_at'])}\n${item['request_id']}\n${item['usage'] is Map ? '输入 ${item['usage']['input_uncached']} · 缓存 ${item['usage']['input_cached']} · 输出 ${item['usage']['output']}' : '最终用量待核对'}',
+                          ),
+                          Text(
+                            item['status'] == 'released'
+                                ? '未扣费'
+                                : item['billing_mode'] == 'sponsored'
+                                ? '免扣费'
+                                : item['charged_atoms'] != null
+                                ? '¥${moneyAtoms(item['charged_atoms'])}'
+                                : '尚未结算',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (_usage['next_cursor'] != null) _button('加载更多记录', _usageMore),
+            ], anchor: 'usage'),
+            OfficialTtsHistory(controller: c),
+            if ((_dashboard['me'] as Map?)?['operator'] == true)
+              OfficialServiceAdmin(
+                key: ValueKey(_account),
+                client: c.site as OfficialDataService,
+                site: c.settings.siteUrl,
+                account: _account,
+                onUpdated: () => _loadOfficial(_epoch),
+                onGo: widget.onGo,
+              ),
+          ],
         ],
-      ],
+      ),
     ),
   );
 

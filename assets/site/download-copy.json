@@ -1,10 +1,11 @@
 {
   "zh": {
     "eyebrow": "月读空间 · 原生应用",
-    "title": "把月读空间，\n带到你的设备上。",
-    "intro": "从大厅进入八千代的房间。聊天、阅读与创作，延续你熟悉的月读空间。",
+    "title": "下载应用",
+    "screens": "月读空间桌面端和手机端的房间界面",
+    "intro": "打开就是八千代的房间。聊天、阅读与创作，延续你熟悉的月读空间。",
     "features": [
-      "神社开场",
+      "启动即 Room",
       "原生文章与预览",
       "桌面 Agent"
     ],
@@ -23,6 +24,8 @@
     "checkFailedCached": "暂时无法检查更新，保留上次获取的发行版。",
     "published": "发布时间",
     "recommended": "当前设备建议",
+    "retryLatest": "版本未确认，重新检查",
+    "playTest": "参加 Google Play 封闭测试",
     "primary": "下载",
     "choose": "选择你的安装包",
     "other": "查看所有平台",
@@ -41,7 +44,7 @@
     "steps": [
       [
         "进入房间",
-        "打开应用后从神社进入大厅，选择「进入房间」。"
+        "打开应用直接进入 Room，无需观看开屏动画。"
       ],
       [
         "连接自己的模型",
@@ -125,10 +128,11 @@
   },
   "en": {
     "eyebrow": "Tsukuyomi Space · Native app",
-    "title": "Bring Tsukuyomi Space\nto your device.",
-    "intro": "Enter Yachiyo’s room from the Hub, or stay to read and create.",
+    "title": "Get the app",
+    "screens": "The Room on desktop and mobile",
+    "intro": "Open straight into Yachiyo’s room. Chat, read and create in the space you already know.",
     "features": [
-      "Shrine entrance",
+      "Open into Room",
       "Native articles & preview",
       "Desktop Agent"
     ],
@@ -147,6 +151,8 @@
     "checkFailedCached": "Updates are unavailable. Keeping the last retrieved release.",
     "published": "Published",
     "recommended": "Suggested for this device",
+    "retryLatest": "Version unconfirmed · Retry",
+    "playTest": "Join the Google Play closed test",
     "primary": "Download",
     "choose": "Choose your installer",
     "other": "View all platforms",
@@ -165,7 +171,7 @@
     "steps": [
       [
         "Enter Room",
-        "Open the app, enter the Hub from the shrine and choose Enter room."
+        "The app opens directly into Room, without an opening animation."
       ],
       [
         "Connect your model",
@@ -249,10 +255,11 @@
   },
   "ja": {
     "eyebrow": "月読空間 · ネイティブアプリ",
-    "title": "月読空間を、\nあなたの手もとへ。",
-    "intro": "ハブから八千代の部屋へ。会話、読書、創作を楽しめます。",
+    "title": "アプリを入手",
+    "screens": "デスクトップとスマートフォンのルーム画面",
+    "intro": "起動すると、すぐ八千代の部屋へ。いつもの空間で会話・閲覧・創作を楽しめます。",
     "features": [
-      "神社からスタート",
+      "起動してすぐ Room",
       "記事とプレビュー",
       "デスクトップ Agent"
     ],
@@ -271,6 +278,8 @@
     "checkFailedCached": "更新を確認できません。前回取得したリリースを表示しています。",
     "published": "公開日",
     "recommended": "このデバイスの候補",
+    "retryLatest": "最新版を再確認",
+    "playTest": "Google Play クローズド テストに参加",
     "primary": "ダウンロード",
     "choose": "インストーラーを選ぶ",
     "other": "すべてのプラットフォーム",
@@ -289,7 +298,7 @@
     "steps": [
       [
         "部屋に入る",
-        "神社からハブへ進み、「部屋に入る」を選びます。"
+        "オープニングアニメーションなしで、すぐ Room に入れます。"
       ],
       [
         "自分のモデルを接続",

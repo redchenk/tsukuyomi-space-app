@@ -37,6 +37,9 @@ class SeasonThemeController extends ChangeNotifier with WidgetsBindingObserver {
     refresh();
   }
   static const storageKey = 'tsukuyomi_season_theme_v1';
+  static const campaignKey = 'tsukuyomi_new_year_2027_v1';
+  bool campaign = false, hasOrdinaryPreference = false;
+  bool get isNewYear => campaign && mode == 'new-year';
   final RoomStorage storage;
   final DateTime Function() now;
   late DateTime _date;
@@ -45,7 +48,9 @@ class SeasonThemeController extends ChangeNotifier with WidgetsBindingObserver {
   int _revision = 0;
   Timer? _timer;
   Future<void> _writes = Future.value();
-  SiteSeason get season => mode == 'auto'
+  SiteSeason get season => mode == 'new-year'
+      ? SiteSeason.winter
+      : mode == 'auto'
       ? calendarSeason(_date, south: south)
       : SiteSeason.values.byName(mode);
 
@@ -69,34 +74,60 @@ class SeasonThemeController extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  /// Website campaigns have their own preference. Changing the public switch
+  /// must never rewrite the visitor's ordinary season or hemisphere.
+  Future<void> applyNewYearSetting(bool enabled) async {
+    if (_disposed || enabled == campaign) return;
+    campaign = enabled;
+    _revision++;
+    await restore();
+  }
+
+  Future<Map> _preference(String key) async {
+    try {
+      final decoded = jsonDecode(await storage.draft(key));
+      return decoded is Map ? decoded : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
   Future<void> restore() async {
     final revision = _revision;
-    try {
-      final saved = jsonDecode(await storage.draft(storageKey));
-      if (_disposed || revision != _revision || saved is! Map) return;
-      mode =
-          [
-            'auto',
-            ...SiteSeason.values.map((s) => s.name),
-          ].contains(saved['mode'])
-          ? saved['mode'] as String
-          : 'spring';
-      south = saved['hemisphere'] == 'south';
-      refresh();
-      notifyListeners();
-    } catch (_) {
-      /* Missing preferences use the local calendar. */
-    }
+    await _writes;
+    final ordinary = await _preference(storageKey);
+    final special = campaign ? await _preference(campaignKey) : const {};
+    if (_disposed || revision != _revision) return;
+    hasOrdinaryPreference = ordinary.isNotEmpty;
+    final saved = campaign && special.isNotEmpty ? special : ordinary;
+    final requested = campaign && special.isEmpty ? 'new-year' : saved['mode'];
+    mode =
+        [
+          'auto',
+          if (campaign) 'new-year',
+          ...SiteSeason.values.map((s) => s.name),
+        ].contains(requested)
+        ? requested as String
+        : 'spring';
+    south = saved['hemisphere'] == 'south';
+    refresh();
+    notifyListeners();
   }
 
   Future<bool> select(String value, {bool? southern}) {
     if (_disposed ||
-        !['auto', ...SiteSeason.values.map((s) => s.name)].contains(value)) {
+        ![
+          'auto',
+          if (campaign) 'new-year',
+          ...SiteSeason.values.map((s) => s.name),
+        ].contains(value)) {
       return Future.value(false);
     }
     _revision++;
+    if (!campaign) hasOrdinaryPreference = true;
     mode = value;
     south = southern ?? south;
+    final key = campaign ? campaignKey : storageKey;
     final json = jsonEncode({
       'version': 1,
       'mode': mode,
@@ -106,7 +137,7 @@ class SeasonThemeController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     final saved = _writes.then((_) async {
       try {
-        await storage.saveDraft(storageKey, json);
+        await storage.saveDraft(key, json);
         return true;
       } catch (_) {
         return false;

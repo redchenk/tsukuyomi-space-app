@@ -8,6 +8,16 @@ import 'package:share_plus/share_plus.dart';
 
 import 'models.dart';
 
+Future<bool> exportDiaryArchive(BuildContext context, String archive) {
+  final now = DateTime.now();
+  return exportRoomFile(
+    context,
+    Uint8List.fromList(utf8.encode(archive)),
+    'tsukuyomi-diary-${now.year}${now.month}${now.day}.json',
+    'application/json',
+  );
+}
+
 Future<Map<String, dynamic>?> pickRoomImage() async {
   final file = await openFile(
     acceptedTypeGroups: [

@@ -129,6 +129,12 @@ class ReleaseTests(unittest.TestCase):
         for folder in ('images', 'game', 'live2d', 'shaders', 'site'):
             (source / folder).mkdir(parents=True)
         (source / 'site/download-copy.json').write_bytes(b'{}')
+        (source / 'site/edition-OFL.txt').write_bytes(b'font-license')
+        (source / 'site/three-LICENSE.txt').write_bytes(b'scene-license')
+        for folder, name in [('type', 'outfit.ttf'), ('shrine', 'shrine-view.html'),
+                             ('portraits', 'fushi.webp'), ('shrine', 'shrine-standby.mp4')]:
+            (source / 'edition' / folder).mkdir(parents=True, exist_ok=True)
+            (source / 'edition' / folder / name).write_bytes(b'edition-asset')
         (source / 'images/wiki.webp').write_bytes(b'wiki-image')
         (source / 'game/costume.png').write_bytes(b'costume')
         (source / 'game/sound.wav').write_bytes(b'sound')
@@ -170,6 +176,18 @@ class ReleaseTests(unittest.TestCase):
         (target / 'assets/images/wiki.webp').write_bytes(b'wrong-image')
         with self.assertRaises(ValueError):
             verify_assets(target, self.root)
+
+    def test_changed_edition_artwork_typography_scene_and_licenses_block_packaging(self):
+        target = self._site_assets()
+        for path in ['edition/type/outfit.ttf', 'edition/portraits/fushi.webp',
+                     'edition/shrine/shrine-view.html', 'edition/shrine/shrine-standby.mp4',
+                     'site/edition-OFL.txt', 'site/three-LICENSE.txt']:
+            packaged = target / 'assets' / path
+            data = packaged.read_bytes()
+            packaged.write_bytes(b'wrong')
+            with self.subTest(asset=path), self.assertRaises(ValueError):
+                verify_assets(target, self.root)
+            packaged.write_bytes(data)
 
     def test_missing_studio_motion_bundle_blocks_packaging(self):
         target = self._site_assets()

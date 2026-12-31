@@ -1,4 +1,5 @@
 import '../../core/room_conversation.dart';
+import '../../core/room_diary_conversation.dart';
 import '../../core/room_dialogue.dart';
 import '../../core/room_protocol.dart';
 
@@ -8,6 +9,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../core/llm_client.dart';
+import '../../core/model_runtime.dart';
 import '../../core/deepseek.dart';
 import '../../core/room_voice_input.dart';
 import '../../core/agent/agent_types.dart';
@@ -18,8 +20,12 @@ import '../../core/voice_service.dart';
 import '../../core/room_archive.dart';
 import '../../core/room_events.dart';
 import 'room_workspace.dart';
+import 'room_display.dart';
+import 'room_dictation.dart';
 import '../../live2d/room_animation.dart';
 import '../../live2d/live2d_semantics.dart';
+
+part 'room_diary.dart';
 
 typedef _RoomSendAttempt = ({bool opener, ChatTurn? replacement});
 
@@ -30,7 +36,8 @@ class RoomController extends ChangeNotifier {
     required this.site,
     required this.voice,
     this.diaryClientFactory,
-  }) {
+    RoomDictation? dictation,
+  }) : _dictation = dictation ?? DeviceDictation() {
     workspace = RoomWorkspace(this);
     workspace.addListener(_changed);
     voice.addListener(_voiceChanged);
@@ -63,6 +70,7 @@ class RoomController extends ChangeNotifier {
 
   final articleDrafts = <String, AgentArticleDraft>{};
   final RoomStorage storage;
+  late final display = RoomDisplayController(storage);
   final ChatService chat;
   final SiteService site;
   final VoiceService voice;
@@ -84,6 +92,9 @@ class RoomController extends ChangeNotifier {
   Map<String, dynamic>? attachment;
   final deepseekInput = DeepseekClient();
   final voiceInput = RoomVoiceInput();
+  final RoomDictation _dictation;
+  bool _dictating = false;
+  bool get dictating => _dictating;
   List<Map<String, dynamic>> files = [];
   bool inputBusy = false, recordingInput = false;
   int _inputEpoch = 0;
@@ -97,6 +108,8 @@ class RoomController extends ChangeNotifier {
     replyFailureStatus = null;
     _inputEpoch++;
     deepseekInput.cancel();
+    _dictating = false;
+    unawaited(_dictation.cancel());
     unawaited(voiceInput.cancel());
     files = [];
     inputBusy = false;
@@ -218,7 +231,87 @@ class RoomController extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleVoiceInput() async {
+  void cancelDictation() {
+    if (!_dictating) return;
+    _inputEpoch++;
+    _dictating = false;
+    recordingInput = inputBusy = false;
+    unawaited(_dictation.cancel());
+    if (!_disposed) _changed();
+  }
+
+  Future<void> _listen(String language) async {
+    if (!canSend || _disposed) return;
+    final id = ++_inputEpoch, owner = scope, original = draft;
+    bool active() =>
+        !_disposed && _dictating && _inputEpoch == id && scope == owner;
+    _dictating = true;
+    inputBusy = true;
+    error = '';
+    _changed();
+    void end(String? message) {
+      if (!active()) return;
+      _dictating = recordingInput = inputBusy = false;
+      if (message != null) error = message;
+      _changed();
+    }
+
+    var previous = original;
+    try {
+      await _dictation.start(
+        language: language,
+        onText: (text) {
+          if (!active()) return;
+          // A manual edit, a changed account or leaving the room takes priority
+          // over every delayed recognition callback.
+          if (draft != previous) {
+            cancelDictation();
+            return;
+          }
+          final next = joinDictation(original, text);
+          if (next.length > 12000) {
+            error = '输入内容不能超过 12000 个字符';
+            cancelDictation();
+            return;
+          }
+          if (next == previous) return;
+          previous = next;
+          unawaited(
+            saveComposerDraft(next, notify: true).catchError((_) {
+              if (active()) {
+                error = '识别结果尚未保存在设备上';
+                _changed();
+              }
+            }),
+          );
+        },
+        onDone: end,
+      );
+      if (active()) {
+        inputBusy = false;
+        recordingInput = true;
+        _changed();
+      }
+    } catch (_) {
+      end('语音输入没有成功，请再试一次。');
+    }
+  }
+
+  Future<void> toggleVoiceInput({String language = 'zh'}) async {
+    if (_dictating) {
+      if (recordingInput) {
+        recordingInput = false;
+        inputBusy = true;
+        _changed();
+        try {
+          await _dictation.stop();
+        } catch (_) {
+          cancelDictation();
+        }
+      }
+      return;
+    }
+    if (!deepseekSupported && !recordingInput) return _listen(language);
     if (recordingInput) {
       recordingInput = false;
       inputBusy = true;
@@ -268,6 +361,11 @@ class RoomController extends ChangeNotifier {
   List<ChatTurn> recording = [];
   String diaryText = '', diaryStatus = '';
   Map<String, dynamic>? pendingDiary;
+  DiarySnapshot? _pendingDiarySnapshot;
+  Completer<void>? _syncDone;
+  bool _diaryActive = false, _diaryCommitting = false;
+  bool get canCancelDiary =>
+      _diaryActive && !_diaryCommitting && !_diaryCancelled;
   String? _draftTurnId;
   int? _committingGeneration;
   bool get _committing => _committingGeneration != null;
@@ -294,6 +392,8 @@ class RoomController extends ChangeNotifier {
     jsonEncode({
       'turns': recording.map((v) => v.toJson()).toList(),
       'pendingDiary': pendingDiary,
+      if (pendingDiary != null)
+        'diarySnapshot': _pendingDiarySnapshot?.toJson(),
     }),
   );
 
@@ -489,6 +589,8 @@ class RoomController extends ChangeNotifier {
   Future<void> initialize() async {
     try {
       settings = await storage.settings();
+      if (!display.restored) await display.restore();
+      if (_disposed) return;
       if (site is SiteClient) {
         final origin = endpointUri(settings.siteUrl).origin;
         final reader = await storage.readSecret('reader.$origin');
@@ -572,6 +674,9 @@ class RoomController extends ChangeNotifier {
     pendingDiary = saved['pendingDiary'] is Map
         ? jsonMap(saved['pendingDiary'])
         : null;
+    _pendingDiarySnapshot = pendingDiary == null
+        ? null
+        : DiarySnapshot.parse(saved['diarySnapshot']);
     await workspace.load();
     partial = '';
     sendingText = '';
@@ -594,6 +699,7 @@ class RoomController extends ChangeNotifier {
         turns = [];
         recording = [];
         pendingDiary = null;
+        _pendingDiarySnapshot = null;
         attachment = null;
         _draftTurnId = null;
         await storage.saveHistory(scope, []);
@@ -674,6 +780,7 @@ class RoomController extends ChangeNotifier {
     String password, {
     Map<String, dynamic>? credentials,
     String authPath = '/api/auth/login',
+    SiteLoginChallenge? challenge,
   }) async {
     if (generating || busy || _syncing || _committing) {
       throw const ApiFailure('请等待当前操作完成');
@@ -691,6 +798,7 @@ class RoomController extends ChangeNotifier {
               settings.siteUrl,
               credentials,
               path: authPath,
+              challenge: challenge,
             )
           : await site.login(settings.siteUrl, username, password);
       await _writeCredential(_sessionKey, site.cookie);
@@ -1145,7 +1253,11 @@ class RoomController extends ChangeNotifier {
       }
       if (!settings.speak || settings.demo) animation.react(cleaned);
       recording = [...recording.where((v) => v.id != turnId), turn];
-      pendingDiary = null;
+      // A saved cloud diary still owns its original boundary. A later turn
+      // belongs to the next diary and must survive retrying this one.
+      if (_pendingDiarySnapshot == null && (account == null || settings.demo)) {
+        pendingDiary = null;
+      }
       await _saveRecording();
       if (generation != _generation || _disposed || targetScope != scope) {
         return;
@@ -1268,7 +1380,8 @@ class RoomController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> sync() async {
+  Future<void> sync() => _diaryActive ? Future<void>.value() : _syncRoom();
+  Future<void> _syncRoom() async {
     if (account == null ||
         settings.demo ||
         sessionExpired ||
@@ -1278,6 +1391,7 @@ class RoomController extends ChangeNotifier {
       return;
     }
     _syncing = true;
+    _syncDone = Completer<void>();
     syncStatus = '正在同步';
     _changed();
     final targetScope = scope;
@@ -1334,6 +1448,8 @@ class RoomController extends ChangeNotifier {
       }
     } finally {
       _syncing = false;
+      _syncDone?.complete();
+      _syncDone = null;
       _changed();
     }
   }
@@ -1341,111 +1457,15 @@ class RoomController extends ChangeNotifier {
   ChatService? _diaryClient;
   bool _diaryCancelled = false;
   void cancelDiary() {
+    if (!canCancelDiary) return;
     _diaryCancelled = true;
     _diaryClient?.cancel();
   }
 
-  Future<Map<String, dynamic>?> finishDiary({bool withoutDiary = false}) async {
-    if (!canSend) return null;
-    if (recording.isEmpty && !withoutDiary) {
-      throw const ApiFailure('本次还没有可记录的对话');
-    }
-    busy = true;
-    _diaryCancelled = false;
-    diaryStatus = withoutDiary ? '正在结束会话' : '正在生成日记';
-    diaryText = '';
-    _changed();
-    final target = scope;
-    try {
-      if (!withoutDiary) {
-        await workspace.archive.sync();
-        final persona = workspace.archive.personaData;
-        if (pendingDiary == null) {
-          final service = diaryClientFactory?.call() ?? LlmClient();
-          _diaryClient = service;
-          if (service is LlmClient) {
-            service.siteCookie = site.cookie;
-            service.siteAccountId = account?.id;
-            service.systemOverride =
-                '你是「${persona['name']}」，请以第一人称把刚结束的对话写成私人日记。角色设定：${persona['description']}。性格：${persona['personality']}。相处背景：${persona['scenario']}。补充设定：${persona['creator_notes']}。只输出日记正文，不要 JSON、标题或额外说明。仅依据对话，不编造重要事件。400–900 字，自然分段。';
-          }
-          final transcript = recording
-              .map((t) => '对方：${t.user}\n我：${t.assistant}')
-              .join('\n');
-          final prompt =
-              '现在是 ${DateTime.now()}。以下是刚刚结束的对话记录：\n<对话开始>\n$transcript\n<对话结束>\n请直接输出日记正文。';
-          await for (final delta
-              in service
-                  .reply(settings, [], prompt)
-                  .timeout(const Duration(seconds: 180))) {
-            if (target != scope || _disposed) return null;
-            if (_diaryCancelled) throw const ApiFailure('日记生成已停止，对话已保留');
-            diaryText += delta;
-            _changed();
-          }
-          if (_diaryCancelled) throw const ApiFailure('日记生成已停止，对话已保留');
-          final content = cleanRoomReply(diaryText);
-          if (content.length < 20) {
-            throw const ApiFailure('日记内容过短，请重试；对话记录仍然保留');
-          }
-          final now = DateTime.now();
-          pendingDiary = {
-            'diaryId': newTurnId(),
-            'content':
-                '【日记】\n$content\n\n${now.year}年${now.month}月${now.day}日${now.hour}点${now.minute}分',
-            'timestamp': now.millisecondsSinceEpoch,
-            'date': '${now.year}/${now.month}/${now.day}',
-            'time':
-                '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}',
-            'characterName': persona['name'],
-            'conversationLength': recording.length * 2,
-            'mode': settings.model,
-          };
-          await workspace.archive.append(pendingDiary!);
-          await _saveRecording();
-        }
-        await workspace.archive.sync();
-        if (!workspace.archive.entries.any(
-          (entry) => entry['diaryId'] == pendingDiary?['diaryId'],
-        )) {
-          throw const ApiFailure('这篇日记已在其他设备删除，会话仍然保留；请确认后重试或跳过日记');
-        }
-        if (account != null &&
-            !settings.demo &&
-            (!workspace.online || workspace.archive.status != '已与网站同步')) {
-          throw const ApiFailure('日记已保存在本机，云端同步尚未完成；重试不会重复生成');
-        }
-      }
-      if (_diaryCancelled) throw const ApiFailure('日记已保留，会话未结束');
-      if (account != null && !settings.demo) {
-        if (sessionExpired) throw const ApiFailure('请重新登录后结束云端会话');
-        await workspace.request('DELETE', '/api/room/chat');
-      }
-      final result = pendingDiary;
-      turns = [];
-      recording = [];
-      pendingDiary = null;
-      draft = '';
-      attachment = null;
-      files = [];
-      _draftTurnId = null;
-      await storage.saveHistory(scope, []);
-      await _saveRecording();
-      await storage.saveDraft(scope, '');
-      await storage.saveDraft('$scope.image-draft', '');
-      await storage.saveDraft('$scope.pending-id', '');
-      diaryStatus = withoutDiary ? '会话已结束' : '日记已保存，会话已结束';
-      return result;
-    } catch (e) {
-      diaryStatus = e is ApiFailure ? e.message : '日记生成失败，对话已保留';
-      rethrow;
-    } finally {
-      _diaryClient?.cancel();
-      _diaryClient = null;
-      busy = false;
-      _changed();
-    }
-  }
+  Future<int> diaryMessageCount() => _readDiaryCount();
+
+  Future<Map<String, dynamic>?> finishDiary({bool withoutDiary = false}) =>
+      _finishDiary(withoutDiary);
 
   void pause() {
     resetInput();
@@ -1476,6 +1496,7 @@ class RoomController extends ChangeNotifier {
     chat.cancel();
     site.dispose();
     workspace.removeListener(_changed);
+    display.dispose();
     workspace.dispose();
     animation.dispose();
     voice.removeListener(_voiceChanged);

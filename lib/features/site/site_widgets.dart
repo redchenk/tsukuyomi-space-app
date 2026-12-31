@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:html/parser.dart' as html;
 import 'package:url_launcher/url_launcher.dart';
@@ -10,7 +9,9 @@ import '../../core/models.dart';
 import '../../core/desktop_window.dart';
 import '../../core/site_localization.dart';
 import '../../core/site_theme.dart';
-import '../../core/season_theme.dart';
+import 'edition_widgets.dart';
+import 'site_icon.dart';
+import 'site_guide.dart';
 import '../room/room_style.dart';
 import '../room/room_controller.dart';
 import '../room/room_music.dart';
@@ -26,6 +27,11 @@ import '../updates/app_update_page.dart';
 import '../updates/update_copy.dart';
 
 const siteDestinations = <String, String>{
+  '/picks': '月下精选',
+  '/about': '关于月读',
+  '/pages': '全部页面',
+  '/online': '正式站服务',
+  '/mine': '我的月读',
   '/hub': '中枢大厅',
   '/chatroom': '月读聊天室',
   '/download': '下载',
@@ -39,7 +45,7 @@ const siteDestinations = <String, String>{
   '/payments': '支付中心',
   '/notifications': '站内信',
   '/wiki': '月读百科',
-  '/gallery': '幻想画廊',
+  '/gallery': '月读画廊',
   '/pixel': '像素工坊',
   '/game': '游戏中心',
   '/game/gomoku': '月下五子棋',
@@ -269,46 +275,7 @@ class SiteBackground extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) {
-    final p = RoomStyle(context);
-    final narrow = MediaQuery.sizeOf(context).width <= 860;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        RepaintBoundary(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.asset(
-                SeasonalArt(p.palette.season).background(p.dark),
-                fit: BoxFit.cover,
-                alignment: narrow ? const Alignment(.7, -1) : Alignment.center,
-                cacheHeight:
-                    (MediaQuery.sizeOf(context).height *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .ceil()
-                        .clamp(1, 1600),
-                excludeFromSemantics: true,
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      p.background.withValues(alpha: p.dark ? .84 : .20),
-                      p.background.withValues(alpha: p.dark ? .94 : .82),
-                      p.background.withValues(alpha: p.dark ? .94 : .92),
-                      p.background.withValues(alpha: p.dark ? .94 : .82),
-                      p.background.withValues(alpha: p.dark ? .84 : .20),
-                    ],
-                    stops: const [0, .24, .5, .76, 1],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        child,
-      ],
-    );
+    return Material(color: SitePalette.of(context).background, child: child);
   }
 }
 
@@ -320,7 +287,13 @@ class SiteAvatar extends StatefulWidget {
     required this.site,
     this.size = 40,
     this.headers,
+    this.journal = false,
+    this.fushiFallback = false,
+    this.fallbackColor,
+    this.initialColor,
   });
+  final bool journal, fushiFallback;
+  final Color? fallbackColor, initialColor;
   final String value, name, site;
   final double size;
   final Map<String, String>? headers;
@@ -335,12 +308,27 @@ class _SiteAvatarState extends State<SiteAvatar> {
   Widget build(BuildContext context) {
     final value = widget.value, name = widget.name, site = widget.site;
     final size = widget.size, headers = widget.headers;
-    final fallback = Center(
-      child: Text(
-        name.isEmpty ? '月' : name.characters.first,
-        style: TextStyle(fontSize: size * .4, color: Colors.white),
-      ),
-    );
+    final fallback = widget.fushiFallback
+        ? Image.asset(
+            'assets/edition/portraits/fushi.webp',
+            alignment: const Alignment(0, -.78),
+            fit: BoxFit.cover,
+            cacheWidth: (size * 3).ceil(),
+          )
+        : Center(
+            child: Text(
+              name.isEmpty ? '月' : name.characters.first,
+              style: TextStyle(
+                fontSize: size * .44,
+                color:
+                    widget.initialColor ??
+                    (widget.journal
+                        ? SitePalette.of(context).accent
+                        : Colors.white),
+                fontWeight: widget.journal ? FontWeight.w600 : null,
+              ),
+            ),
+          );
     Widget picture = fallback;
     final decodeSize = (size * MediaQuery.devicePixelRatioOf(context))
         .ceil()
@@ -388,7 +376,13 @@ class _SiteAvatarState extends State<SiteAvatar> {
       child: Container(
         width: size,
         height: size,
-        color: RoomStyle(context).primary,
+        color:
+            widget.fallbackColor ??
+            (widget.fushiFallback
+                ? SitePalette.of(context).soft
+                : widget.journal
+                ? SitePalette.of(context).selected
+                : RoomStyle(context).primary),
         child: picture,
       ),
     );
@@ -419,7 +413,7 @@ class SiteHeader extends StatelessWidget {
       final style = RoomStyle(context);
       final compact =
           box.maxWidth <
-          1160 * (MediaQuery.textScalerOf(context).scale(14) / 14);
+          850 * (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1, 1.4);
       final path = ModalRoute.of(context)?.settings.name ?? '';
       final controller = SiteControllerScope.maybeOf(context);
       final music = SiteMusicScope.maybeOf(context);
@@ -435,6 +429,10 @@ class SiteHeader extends StatelessWidget {
           onTheme?.call();
         } else if (value == 'search') {
           if (controller != null) showSiteSearch(context, controller, onGo);
+        } else if (value == 'guide') {
+          if (controller != null) {
+            showSiteGuide(context, controller, path, onGo);
+          }
         } else if (value == 'music') {
           if (music != null) showRoomMusic(context, music);
         } else if (value.startsWith('language:')) {
@@ -488,6 +486,7 @@ class SiteHeader extends StatelessWidget {
         actions: {
           'search': '搜索月读空间',
           'music': '全站音乐',
+          'guide': '八千代使用向导',
           'theme': '切换主题',
           'season': '季节主题',
           if (window?.supported == true)
@@ -506,122 +505,77 @@ class SiteHeader extends StatelessWidget {
               builder: (_, _) => buildExplore(),
             )
           : buildExplore();
-      final ink = onHero ? Colors.white : style.ink;
-      final localized = SiteLocaleScope.maybeOf(context)?.language;
+      final ink = style.ink;
+      final small = box.maxWidth < 768;
+      final edge = small
+          ? (box.maxWidth < 360 ? 6.0 : 10.0)
+          : editionEdge(box.maxWidth);
+      final updates = AppUpdateScope.maybeOf(context);
+      final tight = box.maxWidth < 1100;
+      final controls = IconButton.styleFrom(
+        foregroundColor: ink,
+        minimumSize: const Size(40, 40),
+        padding: const EdgeInsets.all(4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
       return Material(
-        color: onHero ? const Color(0xcc10131c) : style.surface,
-        child: IconTheme(
-          data: IconThemeData(color: ink),
+        color: style.surface,
+        child: Container(
+          height: small ? 58 : 72,
+          padding: EdgeInsets.symmetric(horizontal: edge),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: style.line)),
+          ),
           child: Theme(
-            data: Theme.of(context).copyWith(
-              iconButtonTheme: IconButtonThemeData(
-                style: IconButton.styleFrom(
-                  foregroundColor: ink,
-                  backgroundColor: Colors.transparent,
-                  side: BorderSide.none,
-                ),
-              ),
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: box.maxWidth < 400
-                    ? 4
-                    : compact
-                    ? 12
-                    : 24,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: compact ? 58 : 76),
-                child: Row(
-                  children: [
-                    Flexible(
-                      flex: compact ? 1 : 2,
-                      fit: FlexFit.tight,
-                      child: InkWell(
-                        onTap: () => onGo('/hub'),
-                        child: FittedBox(
-                          alignment: Alignment.centerLeft,
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Image.asset(
-                                'assets/images/sakura/sakura-moon-logo.webp',
-                                width: compact ? 30 : 36,
-                                excludeFromSemantics: true,
-                              ),
-                              const SizedBox(width: 8),
-                              SiteText(
-                                '月读空间',
-                                key: const Key('site-brand-title'),
-                                style: TextStyle(
-                                  fontFamily: RoomStyle.serif,
-                                  fontSize: compact ? 18 : 22,
-                                  letterSpacing: 1.5,
-                                  color: ink,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+            data: Theme.of(
+              context,
+            ).copyWith(iconButtonTheme: IconButtonThemeData(style: controls)),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  flex: compact ? 1 : 2,
+                  fit: compact ? FlexFit.tight : FlexFit.loose,
+                  child: InkWell(
+                    key: const Key('site-brand-title'),
+                    onTap: () => onGo('/hub'),
+                    child: FittedBox(
+                      alignment: Alignment.centerLeft,
+                      fit: BoxFit.scaleDown,
+                      child: EditionBrand(small: small),
                     ),
-                    if (!compact) ...[
-                      const SizedBox(width: 18),
-                      Expanded(
-                        flex: 7,
-                        child: FittedBox(
-                          alignment: Alignment.centerLeft,
-                          fit: BoxFit.scaleDown,
-                          child: SiteDesktopNavigation(
+                  ),
+                ),
+                if (!compact)
+                  Expanded(
+                    flex: 6,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SiteDesktopNavigation(
                             onGo: onGo,
                             path: path,
                             color: ink,
                           ),
-                        ),
+                          explore,
+                        ],
                       ),
-                      const Spacer(),
-                      explore,
-                      AppUpdateButton(onOpen: () => onGo('/app/update')),
-                    ],
-                    if (box.maxWidth >=
-                        360 * (MediaQuery.textScalerOf(context).scale(14) / 14))
-                      IconButton(
-                        tooltip: siteTranslate(context, '支付中心'),
-                        onPressed: () => onGo('/payments'),
-                        icon: const Icon(
-                          Icons.account_balance_wallet_outlined,
-                          size: 19,
-                        ),
+                    ),
+                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (updates != null)
+                      ListenableBuilder(
+                        listenable: updates,
+                        builder: (context, _) => updates.hasUpdate && !tight
+                            ? AppUpdateButton(onOpen: () => onGo('/app/update'))
+                            : const SizedBox.shrink(),
                       ),
-                    if (controller != null && (!compact || box.maxWidth > 460))
-                      IconButton(
-                        tooltip: siteTr(context, 'search'),
-                        onPressed: () =>
-                            showSiteSearch(context, controller, onGo),
-                        icon: const Icon(Icons.search, size: 19),
-                      ),
-                    if (!compact && music != null)
-                      IconButton(
-                        tooltip: siteTranslate(context, '全站音乐'),
-                        onPressed: () => showRoomMusic(context, music),
-                        icon: const Icon(Icons.graphic_eq, size: 19),
-                      ),
-                    if (!compact)
-                      IconButton(
-                        onPressed: onTheme,
-                        tooltip: siteTranslate(
-                          context,
-                          style.dark ? '切换浅色主题' : '切换深色主题',
-                        ),
-                        icon: Icon(
-                          style.dark
-                              ? CupertinoIcons.sun_max
-                              : CupertinoIcons.moon,
-                          size: 19,
-                        ),
-                      ),
-                    if (username != null &&
+                    if (!compact &&
+                        username != null &&
                         SiteChromeScope.maybeOf(context)?.authed == true)
                       IconButton(
                         onPressed: () => onGo('/notifications'),
@@ -629,37 +583,116 @@ class SiteHeader extends StatelessWidget {
                         icon: const SiteNotificationBadge(),
                       ),
                     IconButton(
+                      onPressed: onTheme,
+                      tooltip: siteTranslate(
+                        context,
+                        style.dark ? '切换浅色主题' : '切换深色主题',
+                      ),
+                      icon: SiteIcon(style.dark ? 'sun' : 'moon', size: 18),
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: tight ? 40 : 118,
+                      height: 38,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: style.soft,
+                          minimumSize: Size.zero,
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: controller == null
+                            ? null
+                            : () => showSiteSearch(context, controller, onGo),
+                        child: Tooltip(
+                          message: siteTranslate(context, '搜索月读空间'),
+                          child: FittedBox(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SiteIcon(
+                                  'search',
+                                  size: 16,
+                                  color: style.muted,
+                                ),
+                                if (!tight) ...[
+                                  const SizedBox(width: 8),
+                                  SiteText(
+                                    '搜索',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: style.muted,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: tight ? 5 : 10),
+                    SizedBox(
+                      width: tight ? 42 : 104,
+                      height: tight ? 42 : 38,
+                      child: FilledButton(
+                        key: const Key('site-create-menu'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: Size.zero,
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => showCreationMenu(
+                          context,
+                          onGo,
+                          signedIn: username != null,
+                        ),
+                        child: Tooltip(
+                          message: siteTranslate(context, '创作'),
+                          child: FittedBox(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SiteIcon(
+                                  'penLine',
+                                  size: 16,
+                                  color: style.onPrimary,
+                                ),
+                                if (!tight) ...[
+                                  const SizedBox(width: 7),
+                                  const SiteText(
+                                    '创作',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  SiteIcon(
+                                    'chevronDown',
+                                    color: style.onPrimary,
+                                    size: 13,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: tight ? 4 : 8),
+                    IconButton(
                       key: const Key('site-account-menu'),
                       onPressed: openMobileAccount,
                       tooltip: siteTranslate(context, '账号菜单'),
-                      icon: _SiteAccountPicture(username: username),
+                      icon: Badge(
+                        isLabelVisible:
+                            compact &&
+                            (SiteChromeScope.maybeOf(context)?.unread ?? 0) > 0,
+                        child: _SiteAccountPicture(username: username),
+                      ),
                     ),
-                    if (compact) ...[
-                      AppUpdateButton(
-                        mobileLabel: true,
-                        onOpen: () => onGo('/app/update'),
-                      ),
-                      explore,
-                    ] else
-                      FilledButton(
-                        onPressed: () => onGo('/room'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: onHero ? Colors.white : null,
-                          foregroundColor: onHero
-                              ? const Color(0xff202b46)
-                              : null,
-                        ),
-                        child: Text(
-                          localized == 'en'
-                              ? 'Enter room'
-                              : localized == 'ja'
-                              ? '部屋に入る'
-                              : '进入房间',
-                        ),
-                      ),
+                    if (compact) explore,
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -715,7 +748,22 @@ class _SiteAccountPictureState extends State<_SiteAccountPicture> {
   Widget build(BuildContext context) {
     final account = room?.sessionExpired == true ? null : room?.account;
     if (widget.username == null || account == null || account.avatar.isEmpty) {
-      return const Icon(CupertinoIcons.person_crop_circle, size: 28);
+      return Container(
+        width: 34,
+        height: 34,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: const Color(0xfffafafa),
+          shape: BoxShape.circle,
+          border: Border.all(color: RoomStyle(context).line),
+        ),
+        child: ClipOval(
+          child: Image.asset(
+            'assets/edition/portraits/fushi.webp',
+            cacheWidth: 96,
+          ),
+        ),
+      );
     }
     return SiteAvatar(
       key: ValueKey('nav-account-avatar:${account.id}'),
@@ -725,7 +773,7 @@ class _SiteAccountPictureState extends State<_SiteAccountPicture> {
       headers: room!.site.cookie == null
           ? null
           : {'Cookie': room!.site.cookie!},
-      size: 28,
+      size: 34,
     );
   }
 }

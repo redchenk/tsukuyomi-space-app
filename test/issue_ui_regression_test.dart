@@ -83,6 +83,12 @@ void main() {
             if (request.method == 'POST' &&
                 (path == '/api/user/article-likes/1' ||
                     path == '/api/user/bookmarks/1')) {
+              expect(
+                path,
+                action == '点赞'
+                    ? '/api/user/article-likes/1'
+                    : '/api/user/bookmarks/1',
+              );
               writes++;
               return delayedWrite.future;
             }
@@ -139,7 +145,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         final initialReads = articleReads;
-        final button = find.widgetWithText(OutlinedButton, '$action 0');
+        final button = find.byKey(
+          Key(action == '点赞' ? 'reader-heart' : 'reader-bookmark'),
+        );
+        expect(
+          find.descendant(of: button, matching: find.text('$action 0')),
+          findsOneWidget,
+        );
         await tester.ensureVisible(button);
         await tester.tap(button);
         await tester.pump();

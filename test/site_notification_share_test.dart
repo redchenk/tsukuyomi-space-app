@@ -95,6 +95,31 @@ Future<void> _show(
 }
 
 void main() {
+  testWidgets(
+    'empty account inbox offers the same plaza shortcut without pagination',
+    (tester) async {
+      final site = _Site()
+        ..handler = (method, path, body) async => {
+          'success': true,
+          'data': [],
+          'unread': 0,
+          'pagination': {'page': 1, 'totalPages': 1, 'total': 0},
+        };
+      final c = await _controller(site);
+      addTearDown(c.dispose);
+      final links = <String>[];
+      await _show(tester, c, '/notifications', onNavigate: links.add);
+      expect(find.text('还没有站内信'), findsOneWidget);
+      expect(find.text('下一页'), findsNothing);
+      await tester.tap(find.byKey(const Key('notifications-to-plaza')));
+      await tester.pumpAndSettle();
+      expect(links.last, '/plaza');
+      expect(site.calls.where((e) => e.method != 'GET'), isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
     'article receipts wait for visible time, retry too-soon and record one open',
@@ -322,6 +347,52 @@ void main() {
     },
   );
 
+  testWidgets('unread scope refreshes on read and preserves full inbox cache', (
+    tester,
+  ) async {
+    final site = _Site();
+    var changed = false;
+    var filteredReads = 0;
+    site.handler = (method, path, body) async {
+      if (method == 'POST') {
+        changed = true;
+        return {
+          'success': true,
+          'data': {'id': 2, 'unread': false, 'read_at': '2026-12-31'},
+          'unread': 0,
+        };
+      }
+      final inbox = _inbox(site.userId);
+      if (path.endsWith('&scope=unread')) {
+        filteredReads++;
+        inbox['data'] = changed ? [] : [inbox['data'][1]];
+        inbox['unread'] = changed ? 0 : 1;
+      }
+      return inbox;
+    };
+    final c = await _controller(site);
+    addTearDown(c.dispose);
+    await _show(tester, c, '/notifications');
+    final unread = find.byKey(const Key('scope-unread'));
+    await tester.ensureVisible(unread);
+    await tester.tap(unread);
+    await tester.pumpAndSettle();
+    expect(filteredReads, 1);
+    expect(find.text('alice 已读通知'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('notification-mark-2')));
+    await tester.pumpAndSettle();
+    expect(filteredReads, 2);
+    expect(find.byKey(const ValueKey('notification-unread-2')), findsNothing);
+    final cache = (c.storage as MemoryStorage).drafts;
+    const key =
+        'site-cache:https://yachiyo.hk:alice:/api/user/notifications?limit=12&page=1';
+    final saved = jsonDecode(cache[key]!);
+    expect(saved['data'], hasLength(2));
+    expect(saved['data'][1]['unread'], false);
+    expect(cache.containsKey('$key&scope=unread'), false);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('all-read updates visited cache pages for offline refresh', (
     tester,
   ) async {
@@ -513,8 +584,10 @@ void main() {
       ),
     );
     await _show(tester, c, '/articles/1');
-    await tester.ensureVisible(find.text('复制链接'));
-    await tester.tap(find.text('复制链接'));
+    expect(find.byKey(const Key('reading-bar')), findsOneWidget);
+    expect(find.text('复制链接'), findsNothing);
+    await tester.ensureVisible(find.byTooltip('复制文章链接'));
+    await tester.tap(find.byTooltip('复制文章链接'));
     await tester.pumpAndSettle();
     expect(find.text('文章链接已复制'), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);
@@ -615,8 +688,9 @@ void main() {
           ),
         );
         await _show(tester, c, '/articles/1');
-        await tester.ensureVisible(find.text('复制链接'));
-        await tester.tap(find.text('复制链接'));
+        expect(find.byKey(const Key('article-open-comments')), findsOneWidget);
+        await tester.ensureVisible(find.byTooltip('复制文章链接'));
+        await tester.tap(find.byTooltip('复制文章链接'));
         await tester.pumpAndSettle();
         final shares = site.calls.where(
           (call) => call.path == '/api/growth/actions/share',

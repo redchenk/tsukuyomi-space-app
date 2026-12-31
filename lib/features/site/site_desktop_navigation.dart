@@ -1,17 +1,25 @@
 import 'package:flutter/material.dart';
 
 import '../../core/site_localization.dart';
+import '../../core/site_theme.dart';
 import '../chatroom/chatroom_copy.dart';
 
 const primarySiteLinks = [
-  ('/chatroom', '月读聊天室', 'Moon Chat', '月読チャット'),
-  ('/stage', '阅读', 'Read', '記事'),
-  ('/gallery', '图库', 'Gallery', 'ギャラリー'),
-  ('/plaza', '广场', 'Plaza', '広場'),
+  ('/hub', '中枢大厅', 'Home', 'ホーム'),
+  ('/stage', '主舞台', 'Stage', 'メインステージ'),
+  ('/plaza', '月读广场', 'Plaza', '月読広場'),
+  ('/gallery', '画廊', 'Gallery', '画廊'),
   ('/wiki', '百科', 'Wiki', '百科'),
-  ('/game', '游戏', 'Play', 'ゲーム'),
-  ('/download', '下载', 'Download', 'ダウンロード'),
 ];
+
+bool primarySiteActive(String path, String item) {
+  final route = Uri.tryParse(path)?.path;
+  return route == item ||
+      item == '/stage' &&
+          (route?.startsWith('/articles/') == true || route == '/editor') ||
+      item == '/wiki' && route?.startsWith('/wiki/') == true ||
+      item == '/gallery' && route == '/gallery/manage';
+}
 
 String primarySiteLabel(
   BuildContext context,
@@ -41,31 +49,46 @@ class SiteDesktopNavigation extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: [
       for (final item in primarySiteLinks)
-        Semantics(
-          selected: path == item.$1,
-          child: TextButton(
-            key: ValueKey('site-navigation-link-${item.$1}'),
-            onPressed: () => onGo(item.$1),
-            style: TextButton.styleFrom(
-              foregroundColor: color,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 40),
-              backgroundColor: item.$1 == '/chatroom'
-                  ? (color ?? Theme.of(context).colorScheme.primary).withValues(
-                      alpha: .12,
-                    )
-                  : Colors.transparent,
-              side: item.$1 == '/chatroom'
-                  ? BorderSide(
-                      color: (color ?? Theme.of(context).dividerColor)
-                          .withValues(alpha: .5),
-                    )
-                  : BorderSide.none,
-              shape: const StadiumBorder(),
-            ),
-            child: Text(
-              primarySiteLabel(context, item),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: MediaQuery.sizeOf(context).width < 1120 ? 8 : 14,
+          ),
+          child: Semantics(
+            selected: primarySiteActive(path, item.$1),
+            child: InkWell(
+              key: ValueKey('site-navigation-link-${item.$1}'),
+              onTap: () => onGo(item.$1),
+              child: SizedBox(
+                height: 72,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Text(
+                      primarySiteLabel(context, item),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: primarySiteActive(path, item.$1)
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                    if (primarySiteActive(path, item.$1))
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 3,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: SitePalette.of(context).rainbow,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

@@ -27,6 +27,8 @@ void main() {
       voice: SilentVoice(),
     );
     await room.initialize();
+    // Exercise a subsequent visit with the native model still pending.
+    await room.display.update({'skipIntro': true});
     addTearDown(room.dispose);
     await tester.pumpWidget(
       TsukuyomiApp(controller: room, modelLoader: () => pending.future),
@@ -164,14 +166,14 @@ void main() {
     tester,
   ) async {
     final c = await mount(tester, const Size(1440, 960));
-    await tester.tap(find.text('便签'));
+    await tester.tap(find.byTooltip('便签'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('room-note')), '下次想聊的事情');
     await tester.tap(find.text('保存便签'));
     await tester.pumpAndSettle();
     expect(await c.storage.draft('demo.room-note'), '下次想聊的事情');
     expect(await c.storage.draft('demo'), isEmpty);
-    await tester.tap(find.text('聊天'));
+    await tester.tap(find.byTooltip('聊天'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('message-input')), findsOneWidget);
   });

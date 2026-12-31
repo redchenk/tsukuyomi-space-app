@@ -35,6 +35,7 @@ class GrowthSite extends FakeSite implements SiteDataService {
   bool checked = false;
   int xp = 0;
   int? claimFailure;
+  Map<String, dynamic>? preview;
   @override
   Future<Map<String, dynamic>> request(
     String site,
@@ -64,7 +65,10 @@ class GrowthSite extends FakeSite implements SiteDataService {
         },
       };
     }
-    return {'success': true, 'data': growthState(checked: checked, xp: xp)};
+    return {
+      'success': true,
+      'data': preview ?? growthState(checked: checked, xp: xp),
+    };
   }
 }
 
@@ -102,6 +106,80 @@ Future<void> mountGrowth(
 }
 
 void main() {
+  testWidgets(
+    'next level, streak bonus and rotating prompts use website data',
+    (tester) async {
+      final site = GrowthSite()
+        ..preview = {
+          ...growthState(),
+          'level': {
+            'level': 1,
+            'nextLevel': {'level': 2},
+            'progressXp': 7,
+            'requiredXp': 60,
+          },
+          'levels': [
+            for (final (index, minXp) in const [
+              0,
+              60,
+              180,
+              420,
+              800,
+              1400,
+              2200,
+              3200,
+              8000,
+            ].indexed)
+              {'level': index + 1, 'minXp': minXp},
+          ],
+          'today': {
+            'completed': 1,
+            'total': 2,
+            'tasks': [
+              {
+                'key': 'daily_drift_prompt',
+                'xp': 5,
+                'type': 'rotating',
+                'completed': true,
+                'prompt': {
+                  'text': {
+                    'zh': '你会寄出怎样的信？',
+                    'en': 'What letter would you send?',
+                  },
+                },
+              },
+              {'key': 'daily_article_engage', 'xp': 3, 'path': '/stage'},
+            ],
+          },
+        };
+      final room = await growthRoom(site, MemoryStorage());
+      addTearDown(room.dispose);
+      await mountGrowth(tester, room, '/growth');
+      expect(find.text('7 / 60 经验 · 微光相识'), findsOneWidget);
+      expect(find.text('回应今日漂流瓶话题'), findsOneWidget);
+      expect(find.text('给任意一篇文章点赞或收藏'), findsOneWidget);
+      expect(find.textContaining('growth.'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('最近记录')).dy,
+        lessThan(tester.getTopLeft(find.text('邀请同行者')).dy),
+      );
+      expect(find.byKey(const Key('growth-levels')), findsOneWidget);
+      expect(find.text('八千代之约'), findsOneWidget);
+      expect(find.text('每连续 7 天额外 +20 经验'), findsOneWidget);
+      expect(find.text('你会寄出怎样的信？'), findsOneWidget);
+      expect(find.text('+5 经验 · 每日轮换'), findsOneWidget);
+      expect(find.text('打开任意文章，点击点赞或收藏即可完成。'), findsOneWidget);
+      expect(
+        find.byKey(const Key('growth-task-daily_drift_prompt')),
+        findsNothing,
+      );
+      await tester.tap(find.text('已完成').first);
+      await tester.pumpAndSettle();
+      expect(site.calls.where((call) => call.method != 'GET'), isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'checkin task posts a check-in and refreshes canonical growth state',
     (tester) async {

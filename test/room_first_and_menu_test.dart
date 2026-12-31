@@ -38,8 +38,8 @@ void main() {
       addTearDown(c.dispose);
       await tester.pumpWidget(TsukuyomiApp(controller: c, loadNative: false));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('稍后设置'));
-      await tester.tap(find.text('稍后设置'));
+      await tester.ensureVisible(find.byTooltip('稍后设置'));
+      await tester.tap(find.byTooltip('稍后设置'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('room-quick-setup')), findsNothing);
       expect(c.settings.model, isEmpty);
@@ -141,7 +141,7 @@ void main() {
       await c.initialize();
       await tester.pumpWidget(TsukuyomiApp(controller: c, loadNative: false));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('开始分步配置'));
+      await tester.tap(find.text('设置聊天服务'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('本机 Ollama').last);
       await tester.tap(find.text('本机 Ollama').last);

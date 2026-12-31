@@ -62,7 +62,8 @@ void main() {
           ),
         );
         expect(trigger.focusNode!.hasFocus, isTrue);
-        expect(find.byType(SiteGuideButton), findsOneWidget);
+        expect(find.byType(SiteGuideButton), findsNothing);
+        expect(find.byType(SiteExploreMenu), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -86,7 +87,9 @@ void main() {
         '主舞台',
       );
       await tester.pumpAndSettle(const Duration(milliseconds: 400));
-      await tester.tap(find.widgetWithText(ListTile, '主舞台').first);
+      final stage = find.byKey(const ValueKey('search-option-/stage'));
+      expect(stage, findsOneWidget);
+      await tester.tap(stage);
       await tester.pumpAndSettle();
       expect(find.byType(SitePage), findsOneWidget);
       expect(room.account?.id, 'traveler');

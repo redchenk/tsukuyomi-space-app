@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/site_theme.dart';
 
-/// Shared with the website's editorial theme and its 860px Room breakpoint.
+/// Shared with the website's editorial theme and its 767px Room breakpoint.
 class RoomStyle {
   RoomStyle(BuildContext context)
     : dark = Theme.of(context).brightness == Brightness.dark,
       palette = SitePalette.of(context);
   final bool dark;
-  static const breakpoint = 860.0;
+  static const breakpoint = 767.0;
   final SitePalette palette;
   Color get background => palette.background;
   Color get surface => palette.surface;
@@ -19,7 +19,7 @@ class RoomStyle {
   Color get muted => palette.muted;
   Color get accent => palette.accent;
   Color get primary => palette.primary;
-  Color get onPrimary => Colors.white;
+  Color get onPrimary => palette.onPrimary;
   Color get selected => palette.selected;
   Color get success => palette.success;
   Color get warning => palette.warning;

@@ -145,7 +145,14 @@ class QQOAuthHttp {
   final String origin, provider;
   final http.Client _client;
   final _cookies = <String, String>{};
+  static const _steps = {'tsukuyomi_step', '__Host-tsukuyomi_step'};
+  static const _factorPaths = {
+    '/api/auth/two-factor/complete',
+    '/api/auth/two-factor/cancel',
+  };
+  bool get hasFactorStep => _cookies.keys.where(_steps.contains).length == 1;
   static const cookieNames = {
+    ..._steps,
     'tsukuyomi_session',
     '__Host-tsukuyomi_qq_oauth',
     'tsukuyomi_qq_oauth',
@@ -168,6 +175,10 @@ class QQOAuthHttp {
     _cookies.clear();
     for (final cookie in cookies) {
       if (cookieNames.contains(cookie.key) &&
+          (!_steps.contains(cookie.key) ||
+              (RegExp(r'^[a-f0-9]{64}$').hasMatch(cookie.value) &&
+                  (!cookie.key.startsWith('__Host-') ||
+                      Uri.parse(origin).scheme == 'https'))) &&
           RegExp(r'^[A-Za-z0-9._~\-]+$').hasMatch(cookie.value)) {
         _cookies[cookie.key] = cookie.value;
       }
@@ -181,14 +192,17 @@ class QQOAuthHttp {
   ]) async {
     final uri = Uri.parse(origin).resolve(path);
     if (uri.origin != origin ||
-        !(provider == 'github'
-                ? {
-                    '/api/auth/oauth/github/pending',
-                    '/api/auth/oauth/github/email',
-                    '/api/auth/email-code',
-                  }
-                : paths)
-            .contains(uri.path) ||
+        !(_factorPaths.contains(uri.path) &&
+                method == 'POST' &&
+                hasFactorStep) &&
+            !(provider == 'github'
+                    ? {
+                        '/api/auth/oauth/github/pending',
+                        '/api/auth/oauth/github/email',
+                        '/api/auth/email-code',
+                      }
+                    : paths)
+                .contains(uri.path) ||
         !['GET', 'POST'].contains(method)) {
       throw const ApiFailure('授权接口地址无效');
     }
@@ -200,7 +214,14 @@ class QQOAuthHttp {
         'Origin': origin,
         'X-Requested-With': 'XMLHttpRequest',
         'Cache-Control': 'no-cache',
-        'Cookie': _cookies.entries.map((e) => '${e.key}=${e.value}').join('; '),
+        'Cookie': _cookies.entries
+            .where(
+              (e) => _factorPaths.contains(uri.path)
+                  ? _steps.contains(e.key)
+                  : !_steps.contains(e.key),
+            )
+            .map((e) => '${e.key}=${e.value}')
+            .join('; '),
       });
     if (body != null) request.body = jsonEncode(body);
     try {
@@ -217,6 +238,21 @@ class QQOAuthHttp {
         );
       })().timeout(const Duration(seconds: 25));
       final value = jsonDecode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 428 &&
+          uri.path == '/api/auth/oauth/qq/native/complete' &&
+          value is Map &&
+          value['twoFactorRequired'] == true) {
+        final step = RegExp(
+          r'(?:^|,\s*)((?:__Host-)?tsukuyomi_step)=([a-f0-9]{64})(?:;|,|$)',
+        ).allMatches(response.headers['set-cookie'] ?? '').toList();
+        if (step.length == 1) {
+          importCookies([MapEntry(step.single[1]!, step.single[2]!)]);
+        }
+        if (!hasFactorStep) throw const ApiFailure('请重新进行 QQ 授权');
+        return {
+          'data': {'twoFactorRequired': true},
+        };
+      }
       if (value is! Map ||
           response.statusCode >= 300 ||
           value['success'] != true) {
@@ -224,6 +260,9 @@ class QQOAuthHttp {
           value is Map ? '${value['message'] ?? 'QQ 授权请求失败'}' : 'QQ 授权响应异常',
           status: response.statusCode,
         );
+      }
+      if (_factorPaths.contains(uri.path)) {
+        _cookies.removeWhere((key, _) => _steps.contains(key));
       }
       final setCookie = response.headers['set-cookie'] ?? '';
       for (final match in RegExp(
@@ -457,7 +496,7 @@ Future<QQAuthGrant?> authorizeNativeQQ(
     checkCurrent();
     final ticket = '${complete['ticket'] ?? ''}';
     if (ticket.isEmpty
-        ? transport.sessionCookie == null
+        ? transport.sessionCookie == null && !transport.hasFactorStep
         : !RegExp(r'^[a-f0-9]{48}$').hasMatch(ticket) ||
               !transport.hasBinding) {
       throw const ApiFailure('QQ 授权未返回有效会话');
@@ -616,7 +655,11 @@ class _QQBrowserState extends State<_QQBrowser> {
         ? uri.queryParameters['ticket'] ?? ''
         : '';
     final expected = Uri.parse(widget.redirect);
-    if (ticket.isEmpty && uri.path != expected.path) return;
+    final needsFactor =
+        uri.path == '/login' &&
+        uri.queryParameters['two_factor'] == '1' &&
+        uri.origin == widget.target.origin;
+    if (ticket.isEmpty && !needsFactor && uri.path != expected.path) return;
     if (ticket.isNotEmpty &&
         (uri.origin != widget.target.origin ||
             !RegExp(r'^[a-f0-9]{48}$').hasMatch(ticket))) {
@@ -636,7 +679,10 @@ class _QQBrowserState extends State<_QQBrowser> {
       if (ticket.isNotEmpty && !transport.hasBinding) {
         throw const ApiFailure('授权浏览器绑定已丢失，请重新授权');
       }
-      if (ticket.isEmpty && transport.sessionCookie == null) {
+      if (needsFactor && !transport.hasFactorStep) {
+        throw const ApiFailure('二次验证已过期，请重新登录');
+      }
+      if (ticket.isEmpty && !needsFactor && transport.sessionCookie == null) {
         transport.dispose();
         _finishing = false;
         return;

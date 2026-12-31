@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/site_localization.dart';
+import '../site/site_icon.dart';
 import 'room_controller.dart';
 import 'room_style.dart';
 
@@ -65,6 +66,15 @@ class RoomComposerState extends State<RoomComposer> {
     _state = _snapshot();
     c.addListener(_changed);
     _input.addListener(_edited);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled && c.dictating) {
+      final controller = c;
+      scheduleMicrotask(controller.cancelDictation);
+    }
   }
 
   void _edited() => setState(() {});
@@ -194,6 +204,7 @@ class RoomComposerState extends State<RoomComposer> {
 
   @override
   void dispose() {
+    if (c.dictating) scheduleMicrotask(c.cancelDictation);
     c.removeListener(_changed);
     _input.removeListener(_edited);
     _input.dispose();
@@ -232,6 +243,7 @@ class RoomComposerState extends State<RoomComposer> {
         child: TextField(
           key: const Key('message-input'),
           onChanged: (value) {
+            if (c.dictating) c.cancelDictation();
             widget.onTyping?.call();
             unawaited(c.saveComposerDraft(value));
           },
@@ -243,7 +255,7 @@ class RoomComposerState extends State<RoomComposer> {
           maxLines: 4,
           textInputAction: TextInputAction.newline,
           style: TextStyle(
-            fontSize: mobile ? 16 : 13,
+            fontSize: mobile ? 16 : 14,
             height: mobile ? 1.5 : 1.65,
             color: p.ink,
           ),
@@ -255,7 +267,7 @@ class RoomComposerState extends State<RoomComposer> {
             filled: false,
             isDense: true,
             hintStyle: TextStyle(
-              fontSize: mobile ? 14 : 12,
+              fontSize: 14,
               color: p.muted.withValues(alpha: .7),
             ),
             contentPadding: EdgeInsets.symmetric(
@@ -274,7 +286,7 @@ class RoomComposerState extends State<RoomComposer> {
       message: '添加图片',
       child: IconButton(
         onPressed: c.canSend ? widget.onAttach : null,
-        icon: Icon(CupertinoIcons.photo, size: mobile ? 22 : 18),
+        icon: const SiteIcon('image', size: 18),
         style: IconButton.styleFrom(
           disabledForegroundColor: p.muted,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -296,30 +308,18 @@ class RoomComposerState extends State<RoomComposer> {
         style: FilledButton.styleFrom(
           backgroundColor: p.primary,
           foregroundColor: p.onPrimary,
-          disabledBackgroundColor: p.primary.withValues(alpha: .5),
-          disabledForegroundColor: p.onPrimary,
+          disabledBackgroundColor: p.dark
+              ? Colors.white12
+              : const Color(0xffe2e8f1),
+          disabledForegroundColor: p.muted,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: Size(mobile ? 44 : 67, mobile ? 44 : 29),
-          padding: EdgeInsets.symmetric(horizontal: mobile ? 0 : 10),
+          minimumSize: Size.square(mobile ? 40 : 34),
+          padding: EdgeInsets.zero,
           shape: const StadiumBorder(),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!mobile) ...[
-              Text(
-                c.generating ? '停止' : '发送',
-                style: const TextStyle(fontSize: 10),
-              ),
-              const SizedBox(width: 6),
-            ],
-            Icon(
-              c.generating
-                  ? CupertinoIcons.stop_fill
-                  : CupertinoIcons.paperplane,
-              size: mobile ? 24 : 16,
-            ),
-          ],
+        child: Icon(
+          c.generating ? CupertinoIcons.stop_fill : CupertinoIcons.arrow_up,
+          size: mobile ? 20 : 17,
         ),
       ),
     );
@@ -447,13 +447,21 @@ class RoomComposerState extends State<RoomComposer> {
               children: [
                 Expanded(
                   child: SiteText(
-                    c.recordingInput ? '正在录音 · 最长 120 秒' : '正在处理附件…',
+                    c.dictating
+                        ? (c.recordingInput ? '正在听写 · 最长 120 秒' : '正在准备语音输入…')
+                        : c.recordingInput
+                        ? '正在录音 · 最长 120 秒'
+                        : '正在处理附件…',
                   ),
                 ),
                 IconButton(
                   tooltip: '取消',
                   onPressed: () {
-                    c.resetInput();
+                    if (c.dictating) {
+                      c.cancelDictation();
+                    } else {
+                      c.resetInput();
+                    }
                     setState(() {});
                   },
                   icon: const Icon(Icons.close),
@@ -463,42 +471,59 @@ class RoomComposerState extends State<RoomComposer> {
           ),
         Container(
           key: const Key('room-composer'),
-          padding: const EdgeInsets.all(8),
+          padding: EdgeInsets.fromLTRB(mobile ? 5 : 8, 2, mobile ? 5 : 7, 2),
           decoration: BoxDecoration(
-            color: p.glass,
+            color: p.dark
+                ? Colors.white.withValues(alpha: .08)
+                : Colors.white.withValues(alpha: .85),
             border: Border.all(color: p.line),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(24),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              input,
-              Row(
+          child: LayoutBuilder(
+            builder: (ctx, box) {
+              final voice = IconButton(
+                tooltip: c.recordingInput ? '停止录音并转写' : '语音输入',
+                onPressed: c.recordingInput || c.canSend
+                    ? () => c.toggleVoiceInput(
+                        language:
+                            SiteLocaleScope.maybeOf(context)?.language ?? 'zh',
+                      )
+                    : null,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size.square(36),
+                  padding: EdgeInsets.zero,
+                ),
+                icon: c.recordingInput
+                    ? const Icon(Icons.stop_circle_outlined)
+                    : const SiteIcon('mic', size: 19),
+              );
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  if (mobile) toolMenu else attach,
-                  if (!mobile)
+                  if (mobile || box.maxWidth < 320)
+                    toolMenu
+                  else ...[
+                    attach,
                     IconButton(
                       tooltip: '添加文件',
                       onPressed: c.canSend ? _document : null,
-                      icon: const Icon(Icons.attach_file),
-                    ),
-                  if (c.deepseekSupported)
-                    IconButton(
-                      tooltip: c.recordingInput ? '停止录音并转写' : '语音输入',
-                      onPressed: c.recordingInput || c.canSend
-                          ? c.toggleVoiceInput
-                          : null,
-                      icon: Icon(
-                        c.recordingInput
-                            ? Icons.stop_circle_outlined
-                            : Icons.mic_none,
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size.square(36),
+                        padding: EdgeInsets.zero,
                       ),
+                      icon: const SiteIcon('paperclip', size: 18),
                     ),
-                  const Spacer(),
+                  ],
+                  if (!mobile) voice,
+                  const SizedBox(width: 4),
+                  Expanded(child: input),
+                  if (mobile) voice,
                   send,
                 ],
-              ),
-            ],
+              );
+            },
           ),
         ),
       ],

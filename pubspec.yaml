@@ -18,6 +18,7 @@ dependencies:
   flutter_secure_storage: ^10.0.0
   shared_preferences: ^2.5.3
   record: ^7.2.0
+  speech_to_text: ^7.5.0
   audioplayers: ^6.5.1
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
@@ -39,6 +40,7 @@ dependencies:
   html: ^0.15.7
   image: ^4.10.1
   file_selector: ^1.1.0
+  desktop_drop: 0.8.4
   flutter_inappwebview: ^6.1.5
   geolocator: ^14.1.1
   share_plus: ^13.3.0
@@ -53,7 +55,35 @@ flutter:
   shaders:
     - assets/shaders/kaguya_effect.frag
     - assets/shaders/live2d_tint.frag
+  fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/edition/type/outfit.ttf
+    - family: TsukiSC1
+      fonts:
+        - asset: assets/edition/type/tsuki-sc-1.ttf
+    - family: TsukiSC2
+      fonts:
+        - asset: assets/edition/type/tsuki-sc-2.ttf
+    - family: TsukiSC3
+      fonts:
+        - asset: assets/edition/type/tsuki-sc-3.ttf
   assets:
+    - assets/edition/account/
+    - assets/edition/commons/
+    - assets/edition/download/
+    - assets/edition/drift/
+    - assets/edition/entry/
+    - assets/edition/new-year-2027/
+    - assets/edition/pixel/
+    - assets/edition/portraits/
+    - assets/edition/room/
+    - assets/edition/search/
+    - assets/edition/design-system/
+    - assets/edition/shrine/
+    - assets/edition/tide/
+    - assets/edition/walk/
+    - assets/edition/writing/
     - assets/site/
     - assets/images/
     - assets/images/sakura/

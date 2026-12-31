@@ -1,4 +1,8 @@
 import 'qq_auth.dart';
+import 'account_frame.dart';
+import 'site_icon.dart';
+import '../../core/site_theme.dart';
+import 'two_factor.dart';
 import 'google_auth.dart';
 import '../../core/site_localization.dart';
 
@@ -27,7 +31,9 @@ class UserCenterPage extends StatefulWidget {
     required this.controller,
     required this.onGo,
     this.onTheme,
+    this.path = '/user',
   });
+  final String path;
   final RoomController controller;
   final ValueChanged<String> onGo;
   final VoidCallback? onTheme;
@@ -44,6 +50,28 @@ class _UserCenterPageState extends State<UserCenterPage>
   int _epoch = 0, _page = 1;
   bool _loading = true, _saving = false;
   Map<String, dynamic> _profile = {}, _growth = {};
+  final _scroll = ScrollController();
+  String get _requestedTab {
+    final v = Uri.parse(widget.path).queryParameters['tab'];
+    return const {
+          'articles',
+          'messages',
+          'bookmarks',
+          'security',
+          'pixel',
+        }.contains(v)
+        ? v!
+        : v == 'pixelArt'
+        ? 'pixel'
+        : 'profile';
+  }
+
+  @override
+  void didUpdateWidget(covariant UserCenterPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) _selectTab(_requestedTab);
+  }
+
   final _navigationSearch = TextEditingController();
   final _contentPanelKey = GlobalKey();
   final _contentFocus = FocusNode();
@@ -141,6 +169,7 @@ class _UserCenterPageState extends State<UserCenterPage>
   @override
   void initState() {
     super.initState();
+    _tab = _requestedTab;
     _scope = '$_accountScope:${c.sessionExpired}:${c.loading}';
     c.addListener(_accountChanged);
     WidgetsBinding.instance.addObserver(this);
@@ -184,6 +213,7 @@ class _UserCenterPageState extends State<UserCenterPage>
     _epoch++;
     c.removeListener(_accountChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _scroll.dispose();
     _navigationSearch.dispose();
     _contentFocus.dispose();
     for (final field in [
@@ -680,6 +710,7 @@ class _UserCenterPageState extends State<UserCenterPage>
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _sectionHeading('账户安全', Icons.shield_outlined),
+      TwoFactorSettings(controller: widget.controller),
       Wrap(
         spacing: 12,
         runSpacing: 8,
@@ -1187,31 +1218,15 @@ class _UserCenterPageState extends State<UserCenterPage>
   }
 
   Widget _hero() => SiteCard(
-    padding: const EdgeInsets.all(22),
-    child: LayoutBuilder(
-      builder: (context, box) {
+    padding: EdgeInsets.zero,
+    child: AccountCover(
+      builder: (context, box, mobile, top) {
         final scale = MediaQuery.textScalerOf(context).scale(1);
-        final mobile = box.maxWidth < 660 * scale;
         final compact = box.maxWidth < 1090 * scale;
-        final avatarSize = mobile
-            ? 56.0
-            : compact
-            ? 68.0
-            : 76.0;
+        final avatarSize = mobile ? 60.0 : 84.0;
         final info = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (!mobile) ...[
-              Text(
-                'YOUR SPACE',
-                style: TextStyle(
-                  fontSize: 10,
-                  letterSpacing: 1.6,
-                  color: RoomStyle(context).muted,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
             Wrap(
               spacing: 12,
               runSpacing: 4,
@@ -1220,7 +1235,7 @@ class _UserCenterPageState extends State<UserCenterPage>
                 Text(
                   userDisplayName(_profile, fallback: c.account!.displayName),
                   style: TextStyle(
-                    fontSize: mobile ? 23 : 30,
+                    fontSize: mobile ? 18 : 24,
                     height: 1.3,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1250,83 +1265,124 @@ class _UserCenterPageState extends State<UserCenterPage>
                 color: RoomStyle(context).muted,
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             _statistics(),
           ],
         );
-        final avatar = Tooltip(
-          message: _copy('avatarHint'),
-          child: InkWell(
-            key: const Key('account-upload-avatar'),
-            onTap: _saving || _loading ? null : _avatar,
-            customBorder: const CircleBorder(),
-            child: SizedBox(
-              width: avatarSize + 4,
-              height: avatarSize + 4,
-              child: Stack(
-                children: [
-                  SiteAvatar(
-                    value: textOf(_profile, 'avatar'),
-                    name: userDisplayName(
-                      _profile,
-                      fallback: c.account!.displayName,
+        final avatar = DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: SitePalette.of(context).surface,
+              width: 3,
+            ),
+            color: SitePalette.of(context).surface,
+          ),
+          child: Tooltip(
+            message: _copy('avatarHint'),
+            child: InkWell(
+              key: const Key('account-upload-avatar'),
+              onTap: _saving || _loading ? null : _avatar,
+              customBorder: const CircleBorder(),
+              child: SizedBox(
+                width: avatarSize + 4,
+                height: avatarSize + 4,
+                child: Stack(
+                  children: [
+                    SiteAvatar(
+                      value: textOf(_profile, 'avatar'),
+                      name: userDisplayName(
+                        _profile,
+                        fallback: c.account!.displayName,
+                      ),
+                      site: c.settings.siteUrl,
+                      size: avatarSize,
+                      fallbackColor: const Color(0xffff89a9),
+                      initialColor: const Color(0xff37233b),
                     ),
-                    site: c.settings.siteUrl,
-                    size: avatarSize,
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: Container(
-                      width: 27,
-                      height: 27,
-                      decoration: BoxDecoration(
-                        color: RoomStyle(context).accent,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.surface,
-                          width: 2,
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: Container(
+                        width: 27,
+                        height: 27,
+                        decoration: BoxDecoration(
+                          color: SitePalette.of(context).surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: SitePalette.of(context).line,
+                          ),
+                        ),
+                        child: SiteIcon(
+                          'penLine',
+                          color: SitePalette.of(context).ink,
+                          size: 14,
                         ),
                       ),
-                      child: const Icon(
-                        Icons.edit_outlined,
-                        color: Colors.white,
-                        size: 14,
-                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         );
-        final actions = Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => widget.onGo(
-                '/users/${Uri.encodeComponent(textOf(_profile, 'username'))}',
-              ),
-              icon: const Icon(Icons.person_outline, size: 17),
-              label: Text(_copy('publicProfile')),
+        final controls = <Widget>[
+          OutlinedButton.icon(
+            key: const Key('account-edit-profile'),
+            onPressed: _saving
+                ? null
+                : () => _selectTab('profile', focusContent: true),
+            icon: const SiteIcon('penLine', size: 16),
+            label: const SiteText('编辑资料'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => widget.onGo(
+              '/users/${Uri.encodeComponent(textOf(_profile, 'username'))}',
             ),
-            FilledButton.icon(
-              onPressed: () => widget.onGo('/editor'),
-              icon: const Icon(Icons.edit_outlined, size: 17),
-              label: const SiteText('新建投稿'),
-            ),
-            IconButton.outlined(
-              key: const Key('account-refresh'),
-              tooltip: _copy('refresh'),
-              onPressed: _refreshing || _saving || _profileDirty
-                  ? null
-                  : _refreshAccount,
-              icon: const Icon(Icons.refresh, size: 17),
-            ),
-          ],
-        );
+            icon: const SiteIcon('user', size: 17),
+            label: Text(_copy('publicProfile')),
+          ),
+          FilledButton.icon(
+            onPressed: () => widget.onGo('/editor'),
+            icon: const SiteIcon('penLine', size: 17),
+            label: const SiteText('新建投稿'),
+          ),
+          IconButton.outlined(
+            key: const Key('account-refresh'),
+            tooltip: _copy('refresh'),
+            onPressed: _refreshing || _saving || _profileDirty
+                ? null
+                : _refreshAccount,
+            icon: const SiteIcon('refresh', size: 17),
+          ),
+        ];
+        final actions = mobile && box.maxWidth >= 262 * scale
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(flex: 2, child: controls[0]),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 3, child: controls[1]),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: controls[2]),
+                      const SizedBox(width: 8),
+                      controls[3],
+                    ],
+                  ),
+                ],
+              )
+            : Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: controls,
+              );
         return compact
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1336,10 +1392,15 @@ class _UserCenterPageState extends State<UserCenterPage>
                     children: [
                       avatar,
                       SizedBox(width: mobile ? 12 : 24),
-                      Expanded(child: info),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(top: top),
+                          child: info,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   actions,
                 ],
               )
@@ -1348,11 +1409,19 @@ class _UserCenterPageState extends State<UserCenterPage>
                 children: [
                   avatar,
                   const SizedBox(width: 24),
-                  Expanded(child: info),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: top),
+                      child: info,
+                    ),
+                  ),
                   const SizedBox(width: 24),
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: 350 * scale),
-                    child: actions,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: top),
+                      child: actions,
+                    ),
                   ),
                 ],
               );
@@ -1371,13 +1440,16 @@ class _UserCenterPageState extends State<UserCenterPage>
               : int.tryParse('${row['view_count']}') ?? 0),
     );
     return Wrap(
-      spacing: 24,
+      spacing: 12,
       runSpacing: 8,
       children: [
         for (final stat in [
-          ('我的文章', '${articles.length}'),
-          ('累计阅读', '$totalViews'),
-          (_copy('bookmarks'), '${(_content['bookmarks'] ?? []).length}'),
+          ('我的文章', accountCount(articles.length)),
+          ('累计阅读', accountCount(totalViews)),
+          (
+            _copy('bookmarks'),
+            accountCount((_content['bookmarks'] ?? []).length),
+          ),
         ])
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -1393,11 +1465,11 @@ class _UserCenterPageState extends State<UserCenterPage>
                   ),
                 ),
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 4),
               Text(
                 stat.$2,
                 style: const TextStyle(
-                  fontSize: 16,
+                  fontSize: 15,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1554,12 +1626,6 @@ class _UserCenterPageState extends State<UserCenterPage>
               child: Text(_copy('clearSearch')),
             ),
           ],
-          const Divider(),
-          TextButton.icon(
-            onPressed: _saving ? null : _logout,
-            icon: const Icon(Icons.logout, size: 17),
-            label: const SiteText('退出登录'),
-          ),
         ],
       ),
     );
@@ -1573,7 +1639,7 @@ class _UserCenterPageState extends State<UserCenterPage>
         isExpanded: true,
         itemHeight: null,
         decoration: InputDecoration(
-          labelText: _copy('navigation'),
+          hintText: _copy('navigation'),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 15,
             vertical: 10,
@@ -1647,7 +1713,7 @@ class _UserCenterPageState extends State<UserCenterPage>
           ),
         ),
       );
-      if (box.maxWidth < 360 * MediaQuery.textScalerOf(context).scale(1)) {
+      if (box.maxWidth < 292 * MediaQuery.textScalerOf(context).scale(1)) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1660,8 +1726,11 @@ class _UserCenterPageState extends State<UserCenterPage>
       return Row(
         children: [
           Expanded(child: select),
-          const SizedBox(width: 10),
-          more,
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth * .38),
+            child: more,
+          ),
         ],
       );
     },
@@ -1881,8 +1950,7 @@ class _UserCenterPageState extends State<UserCenterPage>
   Widget _panels() => LayoutBuilder(
     builder: (context, box) {
       final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-      final mobile = box.maxWidth < 656 * scale;
-      final wide = box.maxWidth >= 1086 * scale;
+      final mobile = compactAccount(context);
       final content = Focus(
         key: _contentPanelKey,
         focusNode: _contentFocus,
@@ -1895,39 +1963,13 @@ class _UserCenterPageState extends State<UserCenterPage>
               : _list(),
         ),
       );
-      if (mobile) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _mobileNavigation(),
-            const SizedBox(height: 16),
-            content,
-            const SizedBox(height: 16),
-            _support(),
-          ],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(width: wide ? 210 : 190, child: _navigation()),
-          SizedBox(width: wide ? 22 : 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                content,
-                if (!wide) ...[
-                  const SizedBox(height: 18),
-                  _support(columns: box.maxWidth >= 850 * scale),
-                ],
-              ],
-            ),
-          ),
-          if (wide) ...[
-            const SizedBox(width: 22),
-            SizedBox(width: 250, child: _support()),
-          ],
+          if (mobile) ...[_mobileNavigation(), const SizedBox(height: 16)],
+          content,
+          const SizedBox(height: 20),
+          _support(columns: box.maxWidth >= 620 * scale),
         ],
       );
     },
@@ -1940,31 +1982,44 @@ class _UserCenterPageState extends State<UserCenterPage>
     onGo: widget.onGo,
     onTheme: widget.onTheme,
     onRefresh: _refreshAccount,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_error.isNotEmpty)
-          nativeSiteFeedback(context, _error, error: true, retry: _load),
-        if (_notice.isNotEmpty) nativeSiteFeedback(context, _notice),
-        if (_loading) const LinearProgressIndicator(),
-        if (!loggedIn)
-          NativeSiteSection(
-            title: '登录后管理你的内容',
-            child: FilledButton(
-              onPressed: () async {
-                await showSiteLogin(context, c);
-                if (mounted) await _load();
-              },
-              child: const SiteText('登录'),
+    scrollController: _scroll,
+    child: AccountFrame(
+      path: '/user',
+      scroll: _scroll,
+      onGo: widget.onGo,
+      navigation: loggedIn ? _navigation() : null,
+      actions: !loggedIn
+          ? null
+          : OutlinedButton.icon(
+              onPressed: _saving ? null : _logout,
+              icon: const SiteIcon('logOut', size: 16),
+              label: const SiteText('退出登录'),
             ),
-          )
-        else ...[
-          const SizedBox(height: 16),
-          _hero(),
-          const SizedBox(height: 24),
-          _panels(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error.isNotEmpty)
+            nativeSiteFeedback(context, _error, error: true, retry: _load),
+          if (_notice.isNotEmpty) nativeSiteFeedback(context, _notice),
+          if (_loading) const LinearProgressIndicator(),
+          if (!loggedIn)
+            NativeSiteSection(
+              title: '登录后管理你的内容',
+              child: FilledButton(
+                onPressed: () async {
+                  await showSiteLogin(context, c);
+                  if (mounted) await _load();
+                },
+                child: const SiteText('登录'),
+              ),
+            )
+          else ...[
+            _hero(),
+            const SizedBox(height: 24),
+            _panels(),
+          ],
         ],
-      ],
+      ),
     ),
   );
 }

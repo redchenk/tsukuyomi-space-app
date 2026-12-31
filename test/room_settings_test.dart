@@ -124,7 +124,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final slider = find.byType(Slider).first;
+    final slider = find.byKey(const ValueKey('model-slider-modelScale'));
     await tester.ensureVisible(
       find.byKey(const ValueKey('live2dRenderQuality:auto')),
     );

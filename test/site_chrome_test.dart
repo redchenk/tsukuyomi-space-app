@@ -68,6 +68,43 @@ Future<RoomController> _room(_ChromeSite site, {bool loggedIn = true}) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('cold start fetches the current campaign once after restoring origin and session', () async {
+    for (final signedIn in [false, true]) {
+      final site = _ChromeSite()..settings['newYear2027Enabled'] = true;
+      final storage = MemoryStorage()
+        ..value = const RoomSettings(
+          demo: false,
+          siteUrl: 'https://mirror.example',
+        );
+      if (signedIn) {
+        await storage.writeSecret('session.https://mirror.example', 'fixture');
+      }
+      final room = RoomController(
+        storage: storage,
+        site: site,
+        chat: FakeChat(),
+        voice: SilentVoice(),
+      );
+      final campaign = <bool>[];
+      final chrome = SiteChromeController(
+        room,
+        initialPath: '/room',
+        onCampaign: campaign.add,
+      )..start();
+      try {
+        await Future<void>.delayed(Duration.zero);
+        expect(site.settingsReads, 0);
+        await room.initialize();
+        await Future<void>.delayed(Duration.zero);
+        expect(chrome.origin, 'https://mirror.example');
+        expect(site.settingsReads, 1);
+        expect(campaign.last, true);
+      } finally {
+        chrome.dispose();
+        room.dispose();
+      }
+    }
+  });
   test('visit signature uses raw settings before trimming and the same URI encoding', () {
     expect(
       visitPopupSignature({

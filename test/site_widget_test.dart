@@ -127,7 +127,7 @@ void main() {
         if (page == '/stage') {
           expect(
             find.text('来自网站的文章'),
-            findsOneWidget,
+            findsNWidgets(width >= 1000 ? 2 : 1),
             reason: tester
                 .widgetList<Text>(find.byType(Text))
                 .map((t) => t.data)
@@ -135,13 +135,37 @@ void main() {
           );
         }
         if (page == '/plaza') {
-          expect(find.text('问候与灵感 0'), findsOneWidget);
-          expect(find.text('问候与灵感 8'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('site-message-1')),
+              matching: find.text('问候与灵感 0'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('site-message-9')),
+              matching: find.text('问候与灵感 8'),
+            ),
+            findsNothing,
+          );
           await tester.ensureVisible(find.text('下一页'));
           await tester.tap(find.text('下一页'));
           await tester.pumpAndSettle();
-          expect(find.text('问候与灵感 8'), findsOneWidget);
-          expect(find.text('问候与灵感 0'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('site-message-9')),
+              matching: find.text('问候与灵感 8'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('site-message-1')),
+              matching: find.text('问候与灵感 0'),
+            ),
+            findsNothing,
+          );
           expect(tester.takeException(), isNull);
         }
         await tester.pumpWidget(const SizedBox.shrink());

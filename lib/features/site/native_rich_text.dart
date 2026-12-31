@@ -18,6 +18,7 @@ import 'native_article_document.dart';
 import 'native_article_style.dart';
 import 'native_article_embed.dart';
 import 'native_media_view.dart';
+import 'reader_photo.dart';
 
 class NativeRichText extends StatefulWidget {
   const NativeRichText({
@@ -29,16 +30,27 @@ class NativeRichText extends StatefulWidget {
     this.initialAnchor = '',
     this.headers,
     this.trackReading = true,
+    this.readingLayout,
+    this.readerSize,
+    this.serif = false,
+    this.onProgress,
   });
   final String content, format, site, initialAnchor;
   final ValueChanged<String>? onNavigate;
   final Map<String, String>? headers;
-  final bool trackReading;
+  final bool trackReading, serif;
+
+  /// Article routes choose a pinned sidebar or a bottom sheet. Other readers
+  /// and offline documents retain the self-contained inline outline.
+  final Widget Function(NativeRichTextState reader, Widget prose)?
+  readingLayout;
+  final double? readerSize;
+  final ValueChanged<double>? onProgress;
   @override
-  State<NativeRichText> createState() => _NativeRichTextState();
+  State<NativeRichText> createState() => NativeRichTextState();
 }
 
-class _NativeRichTextState extends State<NativeRichText> {
+class NativeRichTextState extends State<NativeRichText> {
   late NativeArticleDocument document;
   final anchors = <String, GlobalKey>{};
   final openedDetails = <String>{};
@@ -71,6 +83,8 @@ class _NativeRichTextState extends State<NativeRichText> {
         openedDetails.add('details-$index');
       }
     }
+    final lead = fragment.querySelector('img');
+    if (lead != null) lead.attributes['data-leading-photo'] = 'yes';
     for (final element in fragment.querySelectorAll('[id]')) {
       anchors[element.id] = GlobalKey(debugLabel: element.id);
       final parents = <String>[];
@@ -104,11 +118,13 @@ class _NativeRichTextState extends State<NativeRichText> {
       position = next;
       position?.addListener(scheduleMeasurement);
     }
+    if (widget.trackReading) scheduleMeasurement();
   }
 
   @override
   void didUpdateWidget(covariant NativeRichText oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.trackReading) scheduleMeasurement();
     if (oldWidget.trackReading != widget.trackReading) {
       position?.removeListener(scheduleMeasurement);
       position = widget.trackReading
@@ -203,6 +219,7 @@ class _NativeRichTextState extends State<NativeRichText> {
     }
     if ((nextProgress - readingProgress.value).abs() > .005) {
       readingProgress.value = nextProgress;
+      widget.onProgress?.call(nextProgress);
     }
     if (nextHeading != activeHeading.value) activeHeading.value = nextHeading;
   }
@@ -238,73 +255,35 @@ class _NativeRichTextState extends State<NativeRichText> {
         return Text(alt);
       }
     }
-    final decodeWidth =
-        (MediaQuery.sizeOf(context).width *
-                MediaQuery.devicePixelRatioOf(context))
-            .ceil()
-            .clamp(1, 1600);
     var gallery = false;
+    String? href;
     for (var parent = element.parent; parent != null; parent = parent.parent) {
       if (parent.classes.contains('markdown-gallery') ||
           parent.classes.contains('markdown-gallery-image')) {
         gallery = true;
       }
+      if (parent.localName == 'a') href = parent.attributes['href'];
     }
-    final ImageProvider<Object> provider = bytes != null
-        ? MemoryImage(bytes)
-        : NetworkImage('$uri', headers: imageHeaders(uri));
-    Widget picture({bool expand = false}) => Image(
-      image: expand
-          ? provider
-          : ResizeImage(
-              provider,
-              width: decodeWidth,
-              policy: ResizeImagePolicy.fit,
-            ),
-      fit: gallery && !expand ? BoxFit.cover : BoxFit.contain,
-      semanticLabel: alt,
-      errorBuilder: (_, _, _) =>
-          Text('$alt（${siteTranslate(context, '图片暂不可用')}）'),
-    );
-    return Semantics(
-      button: true,
-      label: '查看$alt',
-      child: InkWell(
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (context) => Dialog(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: InteractiveViewer(
-                    minScale: .5,
-                    maxScale: 8,
-                    child: Center(child: picture(expand: true)),
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    tooltip: siteTranslate(context, '关闭图片'),
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 650),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: gallery
-                ? AspectRatio(aspectRatio: 4 / 3, child: picture())
-                : picture(),
-          ),
-        ),
-      ),
+    final width = double.tryParse(element.attributes['width'] ?? '');
+    final height = double.tryParse(element.attributes['height'] ?? '');
+    return ReaderPhoto(
+      source: element.attributes['src']!,
+      site: widget.site,
+      alt: alt,
+      inlineBytes: bytes,
+      headers: widget.headers,
+      gallery: gallery,
+      leading: element.attributes['data-leading-photo'] == 'yes',
+      ratio:
+          width != null &&
+              height != null &&
+              width > 0 &&
+              height > 0 &&
+              width.isFinite &&
+              height.isFinite
+          ? width / height
+          : null,
+      onLink: href == null ? null : () => open(href!),
     );
   }
 
@@ -314,13 +293,27 @@ class _NativeRichTextState extends State<NativeRichText> {
     String ignoredAnchor = '',
   }) => HtmlWidget(
     source,
-    rebuildTriggers: [revision, openedDetails.join(',')],
+    rebuildTriggers: [
+      revision,
+      openedDetails.join(','),
+      widget.readerSize,
+      widget.serif,
+    ],
     baseUrl: endpointUri(widget.site),
     textStyle: TextStyle(
-      fontSize: MediaQuery.sizeOf(context).width <= 760 ? 16 : 17,
+      fontSize:
+          widget.readerSize ??
+          (MediaQuery.sizeOf(context).width <= 760 ? 16 : 17),
+      fontFamily: widget.serif ? 'Songti SC' : null,
       height: MediaQuery.sizeOf(context).width <= 760 ? 1.85 : 1.9,
       color: RoomStyle(context).ink,
-      fontFamilyFallback: const [
+      fontFamilyFallback: [
+        if (widget.serif) ...const [
+          'STSong',
+          'SimSun',
+          'Noto Serif CJK SC',
+          'serif',
+        ],
         'PingFang SC',
         'Noto Sans CJK SC',
         'Microsoft YaHei',
@@ -636,44 +629,53 @@ class _NativeRichTextState extends State<NativeRichText> {
     },
   );
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (widget.trackReading && document.headings.length > 1)
-        Card(
-          child: ExpansionTile(
-            initiallyExpanded: MediaQuery.sizeOf(context).width >= 1100,
-            title: const SiteText('文章目录'),
-            children: [
-              ValueListenableBuilder(
-                valueListenable: readingProgress,
-                builder: (context, value, _) =>
-                    LinearProgressIndicator(value: value),
-              ),
-              ValueListenableBuilder(
-                valueListenable: activeHeading,
-                builder: (context, value, _) => Column(
-                  children: [
-                    for (final heading in document.headings)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.only(
-                          left: heading.level == 3 ? 32 : 16,
-                          right: 16,
-                        ),
-                        selected: heading.id == value,
-                        title: Text(heading.text),
-                        onTap: () => jump(heading.id),
-                      ),
-                  ],
+  Widget build(BuildContext context) {
+    final prose = RepaintBoundary(
+      child: SelectionArea(child: htmlWidget(document.html)),
+    );
+    if (widget.readingLayout != null) return widget.readingLayout!(this, prose);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.trackReading &&
+            document.headings.length > 1 &&
+            (widget.readerSize == null ||
+                MediaQuery.sizeOf(context).width >= 768))
+          Card(
+            child: ExpansionTile(
+              initiallyExpanded: MediaQuery.sizeOf(context).width >= 1100,
+              title: const SiteText('文章目录'),
+              children: [
+                ValueListenableBuilder(
+                  valueListenable: readingProgress,
+                  builder: (context, value, _) =>
+                      LinearProgressIndicator(value: value),
                 ),
-              ),
-            ],
+                ValueListenableBuilder(
+                  valueListenable: activeHeading,
+                  builder: (context, value, _) => Column(
+                    children: [
+                      for (final heading in document.headings)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.only(
+                            left: heading.level == 3 ? 32 : 16,
+                            right: 16,
+                          ),
+                          selected: heading.id == value,
+                          title: Text(heading.text),
+                          onTap: () => jump(heading.id),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      RepaintBoundary(child: SelectionArea(child: htmlWidget(document.html))),
-    ],
-  );
+        prose,
+      ],
+    );
+  }
 }
 
 class NativeSpoiler extends StatefulWidget {

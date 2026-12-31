@@ -136,7 +136,9 @@ void main() {
     await c.login('bob', 'test');
     await tester.pumpAndSettle();
     expect(
-      site.calls.where((call) => call == 'GET /api/hub-preview').length,
+      site.calls
+          .where((call) => call == 'GET /api/hub-preview?view=home')
+          .length,
       2,
     );
   });
@@ -274,16 +276,18 @@ void main() {
       addTearDown(c.dispose);
       final destinations = <String>[];
       await mount(tester, c, destinations.add);
-      expect(find.text('给日常\n留一点月光。'), findsOneWidget);
-      expect(find.text('月下故事'), findsOneWidget);
-      expect(find.text('光影收藏 ↗'), findsOneWidget);
-      expect(find.text('像素里的宇宙 ↗'), findsOneWidget);
+      expect(find.byKey(const Key('hub-character')), findsOneWidget);
+      expect(find.byKey(const Key('hub-tide')), findsOneWidget);
+      expect(find.text('月下精选'), findsWidgets);
+      expect(find.text('月下故事'), findsWidgets);
+      expect(find.text('图库'), findsWidgets);
+      expect(find.text('月光像素工坊'), findsOneWidget);
       expect(find.text('今晚的问候'), findsOneWidget);
       expect(find.text('第四条不出现在预览'), findsNothing);
       expect(find.byKey(const Key('hub-letter')), findsOneWidget);
       expect(
         site.calls,
-        containsAll(['GET /api/hub-preview', 'GET /api/settings']),
+        containsAll(['GET /api/hub-preview?view=home', 'GET /api/settings']),
       );
       expect(site.calls.any((call) => call.contains('/articles?')), isTrue);
       await reveal(tester, find.byTooltip('带着这句话进入房间'));
@@ -291,11 +295,14 @@ void main() {
       expect(destinations, ['/room']);
       for (final entry in {
         '月下故事': '/articles/42',
-        '光影收藏 ↗': '/gallery',
-        '像素里的宇宙 ↗': '/pixel',
+        '图库': '/gallery',
+        '月光像素工坊': '/pixel',
       }.entries) {
-        await reveal(tester, find.text(entry.key));
-        await tester.tap(find.text(entry.key));
+        final target = entry.value == '/pixel'
+            ? find.byKey(const ValueKey('edition-open-Pixel studio'))
+            : find.text(entry.key).first;
+        await reveal(tester, target);
+        await tester.tap(target);
         expect(destinations.last, entry.value);
       }
       await reveal(tester, find.text('九月公告'));
@@ -322,10 +329,12 @@ void main() {
     await reveal(tester, find.text('重试'));
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    expect(find.text('月下故事'), findsOneWidget);
+    expect(find.text('月下故事'), findsWidgets);
     expect(find.textContaining('预览读取失败'), findsNothing);
     expect(
-      site.calls.where((call) => call == 'GET /api/hub-preview').length,
+      site.calls
+          .where((call) => call == 'GET /api/hub-preview?view=home')
+          .length,
       2,
     );
   });
@@ -375,10 +384,10 @@ void main() {
     await tester.pump();
     await c.login('bob', 'test');
     await tester.pumpAndSettle();
-    expect(find.text('Bob 当前看到的文章'), findsOneWidget);
+    expect(find.text('Bob 当前看到的文章'), findsWidgets);
     pending.complete(preview(title: '迟到的旧文章'));
     await tester.pumpAndSettle();
-    expect(find.text('Bob 当前看到的文章'), findsOneWidget);
+    expect(find.text('Bob 当前看到的文章'), findsWidgets);
     expect(find.text('迟到的旧文章'), findsNothing);
     expect(tester.takeException(), isNull);
   });

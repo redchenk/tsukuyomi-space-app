@@ -5,11 +5,14 @@ import 'package:crypto/crypto.dart';
 
 import '../../core/agent/agent_types.dart';
 import '../../core/models.dart';
+import '../../core/article_categories.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../room/room_controller.dart';
+import 'article_draft_store.dart';
+import 'edition_topics.dart';
 import 'native_asset_service.dart';
 import 'site_widgets.dart';
 
@@ -23,6 +26,28 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
   }
   final RoomController room;
   final NativeAssetService assets;
+  late final _categoryWatch = ArticleCategoryWatch(_categoriesChanged);
+  set categoriesVisible(bool visible) => _categoryWatch.visible = visible;
+
+  void _categoriesChanged(List<Map<String, dynamic>> items) {
+    if (_disposed || published || _scope != assets.scope) return;
+    categories = items;
+    final before = fields['category'];
+    if (before != '' &&
+        !allowedCategories.any((item) => item['name'] == before)) {
+      final fallback = allowedCategories.any((item) => item['name'] == '其他')
+          ? '其他'
+          : allowedCategories.firstOrNull?['name'] ?? '';
+      fields['category'] = fallback;
+      if (_baseline['category'] == before) _baseline['category'] = fallback;
+      if (!loading && !submitting && dirty) {
+        _queueSave();
+        return;
+      }
+    }
+    _changed();
+  }
+
   final String path;
   @override
   final fields = <String, dynamic>{
@@ -45,6 +70,103 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
   String error = '', notice = '', summaryMessage = '', _scope = '';
   int _request = 0, _summary = 0, _draftRevision = 0;
   bool _disposed = false;
+  ArticleDraftStore? _draft;
+  bool automatic = false,
+      _preserveCategory = false,
+      _categoryChanged = false,
+      published = false;
+  bool draftFailed = false, draftConflict = false, draftSaving = false;
+  String? _previous;
+  DateTime? _lastChange;
+  Timer? _maxWait;
+  final _past = <Map<String, dynamic>>[], _future = <Map<String, dynamic>>[];
+  bool get canUndo => _past.isNotEmpty && !loading && !submitting && !published;
+  bool get canRedo =>
+      _future.isNotEmpty && !loading && !submitting && !published;
+  bool get _editable => !_disposed && !loading && !submitting && !published;
+  String get draftLabel => draftConflict
+      ? '另一窗口已修改草稿，请导出备份'
+      : draftFailed
+      ? '本机草稿未保存，请导出备份'
+      : draftSaving
+      ? '正在保存'
+      : notice == '草稿已保存到本机' || notice == '已恢复本机草稿'
+      ? '已存本机'
+      : '本机草稿';
+  String get exportText => [
+    if (textOf(fields, 'title').isNotEmpty) '# ${fields['title']}',
+    if (textOf(fields, 'excerpt').isNotEmpty) '> ${fields['excerpt']}',
+    textOf(fields, 'content'),
+  ].join('\n\n');
+  String get exportName {
+    final title = textOf(fields, 'title').trim();
+    final base = String.fromCharCodes(
+      (title.isEmpty ? '本机草稿' : title).runes.take(100),
+    );
+    return '${base.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-')}.md';
+  }
+
+  void _record(String? field) {
+    final now = DateTime.now();
+    if (field == null ||
+        _previous != field ||
+        _lastChange == null ||
+        now.difference(_lastChange!).inMilliseconds > 650) {
+      _past.add(Map.of(fields));
+      if (_past.length > 40) _past.removeAt(0);
+    }
+    _previous = field;
+    _lastChange = now;
+    _future.clear();
+  }
+
+  void moveHistory({bool redo = false}) {
+    if (redo ? !canRedo : !canUndo) return;
+    (redo ? _past : _future).add(Map.of(fields));
+    fields.addAll((redo ? _future : _past).removeLast());
+    _previous = null;
+    _queueSave();
+  }
+
+  void replaceFields(Map<String, dynamic> next) {
+    if (!_editable || next.keys.any((key) => !fields.containsKey(key))) return;
+    _record(null);
+    fields.addAll(next);
+    if (next.containsKey('category')) _categoryChanged = true;
+    _queueSave();
+  }
+
+  void _cancelSave() {
+    _draftTimer?.cancel();
+    _maxWait?.cancel();
+    _maxWait = null;
+    draftSaving = false;
+  }
+
+  String _draftData() => dirty
+      ? jsonEncode({
+          'fields': Map.of(fields),
+          'savedAt': DateTime.now().toUtc().toIso8601String(),
+          'categoryChanged': _categoryChanged,
+          if (id.isNotEmpty)
+            'origin': sha256
+                .convert(utf8.encode(jsonEncode(_baseline)))
+                .toString(),
+        })
+      : '';
+  void _resetState() {
+    _categoryWatch.reset();
+    _cancelSave();
+    _past.clear();
+    _future.clear();
+    _previous = null;
+    _draft = null;
+    _previousDraft = null;
+    _categoryChanged = _preserveCategory = automatic = draftConflict =
+        draftFailed = published = false;
+    summaryMessage = '';
+  }
+
   Timer? _draftTimer;
   String get id => Uri.parse(path).queryParameters['id'] ?? '';
   @override
@@ -56,7 +178,7 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
 
   @override
   void applyAgentDraft(String expectedRevision, Map<String, dynamic> changes) {
-    if (_disposed || loading || submitting) {
+    if (!_editable) {
       throw const ApiFailure('文章正在操作，请稍后重试');
     }
     if (expectedRevision != revision) {
@@ -71,9 +193,7 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
         throw const ApiFailure('文章字段必须是文本');
       }
     }
-    fields.addAll(changes);
-    _draftRevision++;
-    _changed();
+    replaceFields(changes);
   }
 
   bool get dirty => jsonEncode(fields) != jsonEncode(_baseline);
@@ -87,20 +207,11 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
 
   void _accountChanged() {
     if (_scope == assets.scope || _disposed) return;
-    if (dirty) {
-      final key = 'article-editor:$_scope:${id.isEmpty ? 'new' : id}';
-      unawaited(
-        room.storage
-            .saveDraft(
-              key,
-              jsonEncode({
-                'fields': Map.of(fields),
-                'savedAt': DateTime.now().toUtc().toIso8601String(),
-              }),
-            )
-            .catchError((_) {}),
-      );
+    final draft = _draft;
+    if (dirty && draft != null && !draftConflict && !hasPreviousDraft) {
+      unawaited(draft.write(_draftData()).catchError((_) => false));
     }
+    _resetState();
     final oldKey = 'article-editor:$_scope:${id.isEmpty ? 'new' : id}';
     if (identical(room.articleDrafts[oldKey], this)) {
       room.articleDrafts.remove(oldKey);
@@ -132,7 +243,13 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
   }
 
   Future<void> initialize() async {
+    if (_disposed || submitting) return;
     final ticket = ++_request, scope = assets.scope;
+    if (!loading && dirty && _draft != null && !await saveDraft()) return;
+    if (_disposed || ticket != _request || scope != assets.scope) return;
+    _resetState();
+    if (_baseline.isNotEmpty) fields.addAll(_baseline);
+    notice = '';
     loading = true;
     error = '';
     _changed();
@@ -143,14 +260,26 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
       return;
     }
     try {
+      final analysis = EditionAnalysis.of(room);
+      final status = analysis.available();
+      final selection = analysis
+          .details('article', id)
+          .timeout(const Duration(milliseconds: 1800), onTimeout: () => null);
       final results = await Future.wait([
         assets.request('GET', '/api/user/profile'),
         assets.request('GET', '/api/article-categories'),
       ]);
+      final enabled = await status, info = await selection;
       if (!current()) return;
+      automatic = enabled == true || info?['automatic'] == true;
+      _preserveCategory = id.isEmpty ? enabled == null : info == null;
       final role = mapOf(results[0]['data'])['role'];
       moderator = role == 'admin' || role == 'super_admin';
-      categories = rowsOf(results[1]['data']);
+      categories = _categoryWatch.seed(
+        assets.repository.api,
+        room.settings.siteUrl,
+        results[1],
+      );
       if (id.isNotEmpty) {
         final response = await assets.request('GET', articleReadPath);
         if (!current()) return;
@@ -167,19 +296,35 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
             ? '其他'
             : allowedCategories.firstOrNull?['name'] ?? '';
       }
+      if (automatic && (id.isEmpty || info?['automatic'] == true)) {
+        fields['category'] = '';
+      }
       _baseline = Map.of(fields);
-      final key = draftKey, revision = _draftRevision;
-      final saved = await room.storage.draft(key);
+      final revision = _draftRevision,
+          draft = ArticleDraftStore(room.storage, draftKey);
+      _draft = draft;
+      String saved;
+      try {
+        saved = await draft.open();
+      } catch (_) {
+        if (current()) draftFailed = true;
+        return;
+      }
       if (!current() || revision != _draftRevision) return;
       if (saved.isNotEmpty) {
         try {
           final data = mapOf(jsonDecode(saved)), form = mapOf(data['fields']);
-          for (final key in fields.keys) {
-            if (form.containsKey(key)) fields[key] = form[key];
+          if (id.isNotEmpty &&
+              data['origin'] !=
+                  sha256
+                      .convert(utf8.encode(jsonEncode(_baseline)))
+                      .toString()) {
+            notice = '站点内容已有更新，保留了原本机草稿，可从工具中恢复';
+            _previousDraft = form;
+            return;
           }
-          if (!moderator && fields['category'] == '公告') {
-            fields['category'] = '其他';
-          }
+          _restore(form);
+          _categoryChanged = data['categoryChanged'] == true;
           notice = '已恢复本机草稿';
         } catch (_) {
           notice = '本机草稿无法读取，已保留站点内容';
@@ -195,40 +340,86 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
     }
   }
 
-  void change(String key, dynamic value) {
-    if (_disposed || loading || submitting || !fields.containsKey(key)) return;
-    fields[key] = value;
-    _draftRevision++;
-    _changed();
-    _draftTimer?.cancel();
-    final scope = assets.scope, revision = _draftRevision;
-    _draftTimer = Timer(const Duration(milliseconds: 450), () {
-      if (!_disposed && scope == assets.scope && revision == _draftRevision) {
-        saveDraft();
+  Map<String, dynamic>? _previousDraft;
+  bool get hasPreviousDraft => _previousDraft != null;
+  void _restore(Map<String, dynamic> form) {
+    for (final key in fields.keys) {
+      final v = form[key];
+      if (key == 'category' &&
+          !allowedCategories.any((i) => i['name'] == v) &&
+          !(automatic && v == '')) {
+        continue;
       }
-    });
+      if (key == 'status' && !moderator) continue;
+      if (key == 'content_format' && !['html', 'markdown'].contains(v)) {
+        continue;
+      }
+      if (v is String ||
+          (key.startsWith('cover_image') &&
+              form.containsKey(key) &&
+              v == null)) {
+        fields[key] = v;
+      }
+    }
+  }
+
+  void restorePreviousDraft() {
+    if (!_editable || _previousDraft == null) return;
+    _record(null);
+    _restore(_previousDraft!);
+    _previousDraft = null;
+    notice = '已恢复本机草稿';
+    _queueSave();
+  }
+
+  void change(String key, dynamic value) {
+    if (!_editable || !fields.containsKey(key)) return;
+    if (key == 'category') _categoryChanged = true;
+    if (fields[key] == value) return;
+    _record(key);
+    fields[key] = value;
+    _queueSave();
+  }
+
+  void _queueSave() {
+    _draftRevision++;
+    _draftTimer?.cancel();
+    draftSaving = true;
+    _changed();
+    final scope = assets.scope;
+    void store() {
+      if (!_disposed && scope == assets.scope && !submitting && !published) {
+        unawaited(saveDraft());
+      }
+    }
+
+    _draftTimer = Timer(const Duration(milliseconds: 460), store);
+    _maxWait ??= Timer(const Duration(seconds: 2), store);
   }
 
   @override
   Future<bool> saveDraft() async {
-    final key = draftKey, scope = assets.scope, revision = _draftRevision;
-    _draftTimer?.cancel();
+    final draft = _draft, rev = _draftRevision;
+    if (draft == null || published || _disposed || loading) return false;
+    _cancelSave();
+    if (_previousDraft != null) {
+      draftConflict = true;
+      _changed();
+      return false;
+    }
+    final changed = dirty;
     try {
-      await room.storage.saveDraft(
-        key,
-        jsonEncode({
-          'fields': Map.of(fields),
-          'savedAt': DateTime.now().toUtc().toIso8601String(),
-        }),
-      );
-      if (!_disposed && scope == assets.scope && revision == _draftRevision) {
-        notice = '草稿已保存到本机';
+      final saved = await draft.write(_draftData());
+      if (!_disposed && draft == _draft && rev == _draftRevision) {
+        draftConflict = !saved;
+        draftFailed = false;
+        notice = saved && changed ? '草稿已保存到本机' : '';
         _changed();
       }
-      return true;
+      return saved && rev == _draftRevision;
     } catch (_) {
-      if (!_disposed && scope == assets.scope) {
-        error = '本机草稿保存失败，请重试';
+      if (!_disposed && draft == _draft) {
+        draftFailed = true;
         _changed();
       }
       return false;
@@ -236,14 +427,28 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
   }
 
   Future<void> discardDraft() async {
-    final scope = assets.scope, key = draftKey;
-    _draftTimer?.cancel();
-    _draftRevision++;
-    await room.storage.saveDraft(key, '');
-    if (_disposed || scope != assets.scope) return;
-    fields.addAll(_baseline);
-    notice = '已恢复站点内容';
-    _changed();
+    final draft = _draft;
+    if (!_editable || draft == null) return;
+    _cancelSave();
+    final revision = ++_draftRevision;
+    try {
+      final ok = await draft.write('');
+      if (_disposed || draft != _draft || revision != _draftRevision) return;
+      if (!ok) {
+        draftConflict = true;
+        return;
+      }
+      _previousDraft = null;
+      draftFailed = draftConflict = false;
+      _record(null);
+      fields.addAll(_baseline);
+      _categoryChanged = false;
+      notice = '已恢复站点内容';
+    } catch (_) {
+      if (!_disposed && draft == _draft) draftFailed = true;
+    } finally {
+      if (!_disposed && draft == _draft) _changed();
+    }
   }
 
   Future<void> summarize() async {
@@ -288,7 +493,7 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
 
   @override
   Future<Map<String, dynamic>?> submit() async {
-    if (submitting || summarizing || loading) return null;
+    if (!_editable || summarizing) return null;
     if (room.account == null || room.sessionExpired) {
       error = '请先登录';
       _changed();
@@ -296,7 +501,7 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
     }
     if ([
       'title',
-      'category',
+      if (!automatic) 'category',
       'read_time',
       'content',
     ].any((key) => '${fields[key] ?? ''}'.trim().isEmpty)) {
@@ -304,16 +509,17 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
       _changed();
       return null;
     }
-    if (!allowedCategories.any((item) => item['name'] == fields['category'])) {
+    if (!(automatic && fields['category'] == '') &&
+        !allowedCategories.any((item) => item['name'] == fields['category'])) {
       error = '请选择有效的文章分类';
       _changed();
       return null;
     }
-    final scope = assets.scope, key = draftKey;
-    _draftTimer?.cancel();
-    await saveDraft();
-    if (_disposed || scope != assets.scope) return null;
+    final scope = assets.scope, draft = _draft;
     submitting = true;
+    _changed();
+    final saved = await saveDraft();
+    if (_disposed || scope != assets.scope || draft != _draft) return null;
     error = '';
     _changed();
     try {
@@ -322,6 +528,11 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
         'title': '${fields['title']}'.trim(),
         'content': '${fields['content']}'.trim(),
       };
+      if (_preserveCategory &&
+          !_categoryChanged &&
+          fields['category'] == _baseline['category']) {
+        body.remove('category');
+      }
       final endpoint = id.isEmpty
           ? '/api/articles'
           : moderator
@@ -333,10 +544,24 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
         body,
       );
       if (_disposed || scope != assets.scope) return null;
+      published = true;
       _baseline = Map.of(fields);
-      await room.storage.saveDraft(key, '');
+      if (saved && draft != null) {
+        try {
+          await draft.write('');
+        } catch (_) {
+          if (!_disposed && scope == assets.scope) draftFailed = true;
+        }
+      }
       if (_disposed || scope != assets.scope) return null;
-      notice = id.isEmpty ? '文章已发布' : '文章已保存';
+      notice =
+          automatic &&
+              fields['category'] == '' &&
+              fields['status'] == 'published'
+          ? '已保存，AI 正在分类'
+          : id.isEmpty
+          ? '文章已发布'
+          : '文章已保存';
       _changed();
       return result;
     } catch (e) {
@@ -358,10 +583,11 @@ class NativeArticleEditor extends ChangeNotifier implements AgentArticleDraft {
     if (identical(room.articleDrafts[draftKey], this)) {
       room.articleDrafts.remove(draftKey);
     }
+    _categoryWatch.dispose();
     _disposed = true;
     _request++;
     _summary++;
-    _draftTimer?.cancel();
+    _cancelSave();
     room.removeListener(_accountChanged);
     super.dispose();
   }

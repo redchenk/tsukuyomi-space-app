@@ -6,6 +6,14 @@ import '../../core/models.dart';
 import '../../core/site_client.dart';
 import '../room/room_controller.dart';
 import 'login_dialog.dart';
+import 'site_chrome.dart';
+import 'two_factor.dart';
+import 'edition_widgets.dart';
+import 'account_frame.dart';
+import 'site_icon.dart';
+import '../../core/site_theme.dart';
+import 'edition_dashboard.dart';
+import 'native_gallery_details.dart';
 import 'management_service.dart';
 import 'payment_admin.dart';
 import 'official_services_manager.dart';
@@ -28,6 +36,9 @@ const _panels = <String, String>{
   'payments': '支付与订单',
   'official-services': '官方 AI 服务',
   'mail': '邮件群发',
+  'site-messages': '发送站内信',
+  'galleryComments': '图片评论',
+  'drift': '星海来信',
 };
 const _siteFields = <String, String>{
   'siteTitle': '站点标题',
@@ -92,6 +103,9 @@ class _ManagementPageState extends State<ManagementPage> {
   String get _accountScope =>
       '${endpointUri(c.settings.siteUrl).origin}:${c.account?.id ?? 'guest'}';
   bool get terminal => Uri.parse(widget.path).path == '/terminal';
+  bool _needsFactor = false;
+  final _factor = TextEditingController();
+  Map<String, dynamic>? _recipient;
   bool _terminalSession = false, _loading = true, _saving = false;
   Map<String, dynamic> _admin = {},
       _values = {},
@@ -101,6 +115,7 @@ class _ManagementPageState extends State<ManagementPage> {
   String _panel = 'articles', _error = '', _notice = '', _status = 'all';
   String _scope = '';
   int _epoch = 0, _page = 1, _totalPages = 1, _total = 0;
+  final _scroll = ScrollController();
   final _search = TextEditingController(),
       _username = TextEditingController(),
       _password = TextEditingController();
@@ -112,7 +127,14 @@ class _ManagementPageState extends State<ManagementPage> {
   );
   bool get superAdmin => _terminalSession && _admin['role'] == 'super_admin';
   List<String> get panels => !terminal
-      ? ['articles', 'messages', 'gallery', 'attachments']
+      ? [
+          'articles',
+          'messages',
+          'galleryComments',
+          'gallery',
+          'attachments',
+          'drift',
+        ]
       : _terminalSession
       ? [
           'dashboard',
@@ -124,7 +146,12 @@ class _ManagementPageState extends State<ManagementPage> {
           'account',
           'notifications',
           'settings',
-          if (superAdmin) ...['payments', 'official-services', 'mail'],
+          if (superAdmin) ...[
+            'payments',
+            'official-services',
+            'mail',
+            'site-messages',
+          ],
         ]
       : ['articles', 'messages', 'notifications'];
 
@@ -144,6 +171,9 @@ class _ManagementPageState extends State<ManagementPage> {
       _scope = identity;
       _epoch++;
       _admin = {};
+      _recipient = null;
+      _needsFactor = false;
+      _factor.clear();
       _rows = [];
       _summary = {};
       _categories = [];
@@ -159,8 +189,15 @@ class _ManagementPageState extends State<ManagementPage> {
   @override
   void dispose() {
     _epoch++;
+    _scroll.dispose();
     c.removeListener(_accountChanged);
-    for (final field in [_search, _username, _password, ..._fields.values]) {
+    for (final field in [
+      _search,
+      _username,
+      _password,
+      _factor,
+      ..._fields.values,
+    ]) {
       field.dispose();
     }
     super.dispose();
@@ -184,21 +221,18 @@ class _ManagementPageState extends State<ManagementPage> {
       }
       Map<String, dynamic> admin = {};
       var standalone = false;
-      if (terminal &&
-          (c.site.cookie ?? '').contains('tsukuyomi_admin_session=')) {
-        try {
-          final result = await (c.site as SiteDataService).request(
-            c.settings.siteUrl,
-            'GET',
-            '/api/admin/me',
-          );
-          admin = mapOf(result['data']);
-          standalone = true;
-        } on ApiFailure catch (e) {
-          if (e.status != 401 && e.status != 403) rethrow;
+      if (terminal) {
+        final response = await (c.site as SiteDataService).request(
+          c.settings.siteUrl,
+          'POST',
+          '/api/auth/terminal-session',
+        );
+        admin = mapOf(response['data']);
+        if (!['admin', 'moderation'].contains(admin['scope'])) {
+          throw const ApiFailure('管理会话验证失败');
         }
-      }
-      if (admin.isEmpty && c.account != null && !c.sessionExpired) {
+        standalone = admin['scope'] == 'admin';
+      } else {
         admin = mapOf(
           (await (c.site as SiteDataService).request(
             c.settings.siteUrl,
@@ -210,7 +244,8 @@ class _ManagementPageState extends State<ManagementPage> {
       if (!_valid(epoch, scope)) return;
       _admin = admin;
       _terminalSession = standalone;
-      final requested = Uri.parse(widget.path).queryParameters['panel'];
+      final query = Uri.parse(widget.path).queryParameters;
+      final requested = query[terminal ? 'panel' : 'tab'] ?? query['panel'];
       _panel = panels.contains(requested)
           ? requested!
           : (standalone ? 'dashboard' : 'articles');
@@ -235,13 +270,24 @@ class _ManagementPageState extends State<ManagementPage> {
         credentials: {
           'username': _username.text.trim(),
           'password': _password.text,
+          if (_needsFactor) 'twoFactorCode': _factor.text.trim(),
         },
         authPath: '/api/admin/login',
       );
       _password.clear();
-      await _verify();
+      _factor.clear();
+      _needsFactor = false;
+      if (mounted && _admin.isEmpty && !_loading) await _verify();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) {
+        setState(() {
+          if (e is ApiFailure && e.status == 428) {
+            _needsFactor = true;
+            _factor.clear();
+          }
+          _error = '$e';
+        });
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -259,6 +305,7 @@ class _ManagementPageState extends State<ManagementPage> {
       List<Map<String, dynamic>> categories = [];
       Map<String, dynamic> summary = _summary;
       if (!terminal) summary = mapOf(await api.data('GET', '/summary'));
+      if (!_valid(epoch, scope) || panel != _panel) return;
       if (panel == 'gallery' || panel == 'attachments') {
         final query = Uri(
           queryParameters: {
@@ -274,18 +321,30 @@ class _ManagementPageState extends State<ManagementPage> {
           'GET',
           '/api/assets${panel == 'gallery' ? '/gallery' : ''}?$query',
         ))['data'];
-      } else if (panel == 'articles' || panel == 'messages') {
+      } else if (panel == 'articles' ||
+          panel == 'messages' ||
+          panel == 'galleryComments') {
         final query = !_terminalSession
             ? '?${Uri(queryParameters: {'limit': '10', 'page': '$page', 'search': _search.text.trim(), 'status': _status}).query}'
             : '';
-        data = await api.data('GET', '/$panel$query');
+        data = await api.data(
+          'GET',
+          '/${panel == "galleryComments" ? "gallery-comments" : panel}$query',
+        );
+        if (!_valid(epoch, scope) || panel != _panel) return;
         if (panel == 'articles') {
           categories = rowsOf(
             (await api.request('GET', '/article-categories'))['data'],
           );
         }
+      } else if (panel == 'drift') {
+        final payload = mapOf(await api.data('GET', '/drift'));
+        data = [
+          for (final kind in ['bottles', 'replies'])
+            for (final row in rowsOf(payload[kind])) {...row, 'kind': kind},
+        ];
       } else if (panel == 'dashboard') {
-        data = await api.data('GET', '/stats');
+        data = await api.data('GET', '/stats?trend=1');
       } else if (panel == 'analytics') {
         data = await api.data('GET', '/analytics');
       } else if (panel == 'notifications') {
@@ -296,6 +355,7 @@ class _ManagementPageState extends State<ManagementPage> {
         'payments',
         'official-services',
         'mail',
+        'site-messages',
       ].contains(panel)) {
         data = await api.data('GET', '/$panel');
       }
@@ -345,7 +405,19 @@ class _ManagementPageState extends State<ManagementPage> {
         }
       });
     } catch (e) {
-      if (_valid(epoch, scope)) setState(() => _error = '$e');
+      if (_valid(epoch, scope)) {
+        setState(() {
+          _error = '$e';
+          if (e is ApiFailure && {401, 403}.contains(e.status)) {
+            _admin = {};
+            _rows = [];
+            _values = {};
+            _summary = {};
+            _categories = [];
+            _recipient = null;
+          }
+        });
+      }
     } finally {
       if (_valid(epoch, scope)) setState(() => _loading = false);
     }
@@ -464,7 +536,13 @@ class _ManagementPageState extends State<ManagementPage> {
       return;
     }
     await _mutate(() async {
-      if (kind == 'gallery' || kind == 'attachments') {
+      if (kind == 'galleryComments') {
+        await api.data(
+          'POST',
+          '/gallery-comments/${Uri.encodeComponent(textOf(row, "id"))}/delete',
+          {'asset_id': row['asset_id']},
+        );
+      } else if (kind == 'gallery' || kind == 'attachments') {
         await (c.site as SiteDataService).request(
           c.settings.siteUrl,
           'POST',
@@ -489,7 +567,7 @@ class _ManagementPageState extends State<ManagementPage> {
     await _mutate(() async {
       await api.data(
         'POST',
-        '/messages/${row['id']}/approve',
+        '/${row['asset_id'] != null ? "gallery-comments" : "messages"}/${Uri.encodeComponent(textOf(row, "id"))}/approve',
         ManagementService.approval(row, confirmedExternalLinks: external),
       );
     }, '留言已通过');
@@ -630,6 +708,7 @@ class _ManagementPageState extends State<ManagementPage> {
       'gallery': '画廊',
       'attachments': '附件',
       'pendingMessages': '待审核留言',
+      'galleryComments': '图片评论',
       'users': '用户',
       'todayViews': '今日访问',
       'weekViews': '近七日访问',
@@ -669,9 +748,10 @@ class _ManagementPageState extends State<ManagementPage> {
     );
   }
 
+  bool get _discussion => _panel == 'messages' || _panel == 'galleryComments';
   Widget _row(Map<String, dynamic> row) {
     final id = '${row['id']}';
-    final title = _panel == 'messages'
+    final title = _discussion
         ? userDisplayName(row, fallback: userDisplayName(row, prefix: 'author'))
         : textOf(
             row,
@@ -697,7 +777,7 @@ class _ManagementPageState extends State<ManagementPage> {
         _button('查看', () => widget.onGo('/articles/$id')),
       ]);
     }
-    if (_panel == 'messages') {
+    if (_discussion) {
       actions.add(
         _button(
           '通过审核',
@@ -710,6 +790,20 @@ class _ManagementPageState extends State<ManagementPage> {
     }
     if (_panel == 'users') {
       actions.addAll([
+        if (superAdmin)
+          _button('发送站内信', () {
+            setState(() {
+              _recipient = {
+                for (final key in ['id', 'username', 'nickname']) key: row[key],
+              };
+              _panel = 'site-messages';
+              _page = 1;
+              _search.clear();
+              _rows = [];
+              _values = {};
+            });
+            _load();
+          }),
         _button('修改昵称', () => _editUser(row, 'nickname'), enabled: superAdmin),
         _button('重置密码', () => _editUser(row, 'password'), enabled: superAdmin),
         for (final role in const {
@@ -813,9 +907,28 @@ class _ManagementPageState extends State<ManagementPage> {
                 dateText(row['created_at']),
               ].where((v) => v.isNotEmpty).join(' · '),
             ),
-            if (_panel == 'messages') ...[
+            if (_panel == 'gallery')
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const SiteText('图片预览'),
+                children: [
+                  NativeGalleryImage(
+                    asset: row,
+                    site: c.settings.siteUrl,
+                    cookie: c.site.cookie,
+                  ),
+                ],
+              ),
+            if (_discussion) ...[
               const SizedBox(height: 10),
               SelectableText(textOf(row, 'content')),
+              if (row['asset_id'] != null)
+                TextButton(
+                  onPressed: () => widget.onGo(
+                    '/gallery?image=${Uri.encodeComponent(textOf(row, "asset_id"))}&comment=${Uri.encodeComponent(id)}',
+                  ),
+                  child: const SiteText('查看原图'),
+                ),
               if (row['article_title'] != null)
                 Text('文章：${row['article_title']}'),
               if (moderation['blocked'] == true)
@@ -847,6 +960,36 @@ class _ManagementPageState extends State<ManagementPage> {
   Widget _settings() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (_terminalSession && _values['newYear2027Enabled'] is bool)
+        NativeSiteSection(
+          title: '2027 元旦特别版',
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            children: [
+              SiteText(_values['newYear2027Enabled'] == true ? '已上线' : '已下架'),
+              OutlinedButton(
+                onPressed: _saving
+                    ? null
+                    : () {
+                        final enabled = _values['newYear2027Enabled'] != true;
+                        _mutate(() async {
+                          await api.request('POST', '/settings', {
+                            'newYear2027Enabled': enabled,
+                          });
+                          if (mounted) {
+                            SiteChromeScope.maybeOf(context)?.onCampaign
+                                ?.call(enabled);
+                          }
+                        }, enabled ? '已上线' : '已下架');
+                      },
+                child: SiteText(
+                  _values['newYear2027Enabled'] == true ? '下架元旦特别版' : '上线元旦特别版',
+                ),
+              ),
+            ],
+          ),
+        ),
       for (final group in [_siteFields, if (superAdmin) _ossFields])
         NativeSiteSection(
           title: identical(group, _siteFields) ? '站点与备案' : '对象存储',
@@ -1046,6 +1189,41 @@ class _ManagementPageState extends State<ManagementPage> {
       ],
     ),
   );
+  void _openPanel(String panel) {
+    if (!panels.contains(panel) || _saving) return;
+    setState(() {
+      _recipient = null;
+      _panel = panel;
+      _page = 1;
+      _status = 'all';
+      _search.clear();
+      _rows = [];
+      _values = {};
+      _notice = '';
+    });
+    _load();
+  }
+
+  Future<void> _driftReview(Map<String, dynamic> row, String status) async {
+    final epoch = _epoch, scope = _accountScope;
+    final id = Uri.encodeComponent(textOf(row, 'id')),
+        kind = Uri.encodeComponent(textOf(row, 'kind'));
+    final external = editionDriftHosts(row);
+    if (!await _confirm(
+      status == 'approved' ? '确认通过' : '确认拒绝',
+      [
+        textOf(row, 'content'),
+        if (external.isNotEmpty) '外部链接 ${external.join("、")}',
+      ].join('\n'),
+    )) {
+      return;
+    }
+    if (!_valid(epoch, scope)) return;
+    await _mutate(() async {
+      await api.data('POST', '/drift/$kind/$id', {'status': status});
+    }, status == 'approved' ? '已通过' : '已拒绝');
+  }
+
   Widget _content() {
     if (_panel == 'official-services' && superAdmin) {
       return OfficialServicesManager(
@@ -1054,13 +1232,29 @@ class _ManagementPageState extends State<ManagementPage> {
         onGo: widget.onGo,
       );
     }
-    if (_panel == 'mail' && superAdmin) {
-      return MailCampaignManager(key: ValueKey(_accountScope), api: api);
+    if (['mail', 'site-messages'].contains(_panel) && superAdmin) {
+      return MailCampaignManager(
+        key: ValueKey((_accountScope, _panel, _recipient?['id'])),
+        api: api,
+        inbox: _panel == 'site-messages',
+        recipient: _recipient,
+      );
     }
     if (_panel == 'payments' && superAdmin) {
       return PaymentAdmin(key: ValueKey(_accountScope), api: api);
     }
-    if (_panel == 'dashboard' || _panel == 'analytics') {
+    if (_panel == 'dashboard') {
+      return EditionDashboard(
+        key: ValueKey(_accountScope),
+        controller: c,
+        stats: _values,
+        api: api,
+        onGo: widget.onGo,
+        openPanel: _openPanel,
+        superAdmin: superAdmin,
+      );
+    }
+    if (_panel == 'analytics') {
       return _metrics(_values);
     }
     if (_panel == 'settings') return _settings();
@@ -1069,7 +1263,24 @@ class _ManagementPageState extends State<ManagementPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!terminal) ...[_metrics(_summary), const SizedBox(height: 16)],
+        if (!terminal) ...[
+          Row(
+            children: [
+              Expanded(
+                child: SiteText(
+                  _contentPanels[_panel] ?? _panels[_panel]!,
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+              Text(
+                '$_total ${siteTranslate(context, "条")}',
+                style: TextStyle(color: SitePalette.of(context).muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
         Row(
           children: [
             Expanded(
@@ -1093,14 +1304,19 @@ class _ManagementPageState extends State<ManagementPage> {
           ],
         ),
         const SizedBox(height: 12),
-        if (['articles', 'messages', 'links'].contains(_panel))
+        if ([
+          'articles',
+          'messages',
+          'links',
+          'galleryComments',
+        ].contains(_panel))
           Wrap(
             spacing: 8,
             children: [
               for (final status
                   in (_panel == 'articles'
                       ? ['all', 'published', 'draft']
-                      : _panel == 'messages'
+                      : _discussion
                       ? ['all', 'pending', 'approved']
                       : ['all', 'pending', 'active', 'rejected']))
                 ChoiceChip(
@@ -1148,7 +1364,10 @@ class _ManagementPageState extends State<ManagementPage> {
           ),
         ],
         const SizedBox(height: 16),
-        for (final row in _rows) _row(row),
+        if (_panel == 'drift')
+          EditionDriftQueue(rows: _rows, onReview: _driftReview, busy: _saving)
+        else
+          for (final row in _rows) _row(row),
         if (_rows.isEmpty && !_loading)
           const Padding(
             padding: EdgeInsets.all(30),
@@ -1173,6 +1392,107 @@ class _ManagementPageState extends State<ManagementPage> {
     );
   }
 
+  static const _contentPanels = {
+    'articles': '文章',
+    'messages': '留言',
+    'galleryComments': '图片评论',
+    'gallery': '图库',
+    'attachments': '附件',
+  };
+
+  Widget _operations() {
+    final p = SitePalette.of(context), role = _admin['role'] == 'super_admin';
+    final tabs = <String, String>{};
+    for (final entry in _contentPanels.entries) {
+      final raw = _summary[entry.key];
+      final count = raw is Map ? raw['all'] : raw;
+      tabs[entry.key] = [
+        siteTranslate(context, entry.value),
+        if (count is num) '$count',
+      ].join('  ');
+    }
+    final shortcut = switch (_panel) {
+      'articles' => ('新建文章', 'plus', '/editor'),
+      'gallery' => ('图库管理', 'image', '/gallery/manage?scope=all'),
+      'attachments' => ('附件库', 'paperclip', '/attachments?scope=all'),
+      _ => null,
+    };
+    return OperationsFrame(
+      path: _panel == 'drift' ? '/admin?tab=drift' : '/admin',
+      scroll: _scroll,
+      limited: !role,
+      onGo: (path) {
+        if (path == '/admin' || path == '/admin?tab=drift') {
+          _openPanel(path == '/admin' ? 'articles' : 'drift');
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+        } else {
+          widget.onGo(path);
+        }
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SiteIcon('shield', size: 17, color: p.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${siteTranslate(context, role ? "超级管理员" : "管理员")} · ${userDisplayName(_admin)}',
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _loading || _saving ? null : _load,
+                icon: const SiteIcon('refresh', size: 16),
+                label: const SiteText('刷新'),
+              ),
+            ],
+          ),
+          if (_error.isNotEmpty)
+            nativeSiteFeedback(context, _error, error: true, retry: _load),
+          if (_notice.isNotEmpty) nativeSiteFeedback(context, _notice),
+          if (_loading) const LinearProgressIndicator(),
+          if (_panel != 'drift') ...[
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, box) {
+                final tabStrip = EditionTabs<String>(
+                  translate: false,
+                  labels: tabs,
+                  value: _panel,
+                  onChanged: _openPanel,
+                  keys: {
+                    for (final id in tabs.keys) id: ValueKey('moderation-$id'),
+                  },
+                );
+                final quick = shortcut == null
+                    ? const SizedBox.shrink()
+                    : TextButton.icon(
+                        onPressed: () => widget.onGo(shortcut.$3),
+                        icon: SiteIcon(shortcut.$2, size: 16),
+                        label: SiteText(shortcut.$1),
+                      );
+                return box.maxWidth < 650
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [tabStrip, quick],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: tabStrip),
+                          quick,
+                        ],
+                      );
+              },
+            ),
+          ],
+          const SizedBox(height: 18),
+          SiteCard(child: _content()),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => NativeSiteShell(
     controller: c,
@@ -1180,139 +1500,140 @@ class _ManagementPageState extends State<ManagementPage> {
     onGo: widget.onGo,
     onTheme: widget.onTheme,
     onRefresh: _admin.isEmpty ? _verify : _load,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_error.isNotEmpty)
-          nativeSiteFeedback(
-            context,
-            _error,
-            error: true,
-            retry: _admin.isEmpty ? _verify : _load,
-          ),
-        if (_notice.isNotEmpty) nativeSiteFeedback(context, _notice),
-        if (_loading) const LinearProgressIndicator(),
-        const SizedBox(height: 12),
-        if (_admin.isEmpty && !_loading)
-          NativeSiteSection(
-            title: '需要管理员权限',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SiteText('请使用 admin 或 super_admin 角色账号登录。'),
-                if (terminal &&
-                    c.account?.isAdministrator == true &&
-                    !c.sessionExpired) ...[
-                  TextField(
-                    controller: _username,
-                    decoration: const InputDecoration(labelText: '管理员账号'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _password,
-                    obscureText: true,
-                    onSubmitted: (_) {
-                      if (!_saving) _login();
-                    },
-                    decoration: const InputDecoration(labelText: '密码'),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: _saving ? null : _login,
-                    child: Text(_saving ? '登录中…' : '登录管理终端'),
-                  ),
-                ],
-                TextButton(
-                  onPressed: () async {
-                    await showSiteLogin(context, c);
-                    if (mounted) await _verify();
-                  },
-                  child: const SiteText('使用站点管理员账号登录'),
-                ),
-              ],
-            ),
-          ),
-        if (_admin.isNotEmpty) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+    scrollController: _scroll,
+    child: !terminal && _admin.isNotEmpty
+        ? _operations()
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_admin['role'] == 'super_admin') ...[
-                TextButton(
-                  onPressed: () => widget.onGo('/admin/account-deletions'),
-                  child: const SiteText('注销申请'),
+              EditionHeading(
+                terminal ? '数据终端' : '内容管理',
+                terminal ? 'Control Terminal' : 'Content Management',
+                actions: _admin.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: _loading ? null : _load,
+                        tooltip: siteTranslate(context, '刷新'),
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+              ),
+              if (_error.isNotEmpty)
+                nativeSiteFeedback(
+                  context,
+                  _error,
+                  error: true,
+                  retry: _admin.isEmpty ? _verify : _load,
                 ),
-                TextButton(
-                  onPressed: () => widget.onGo('/admin/play-testing'),
-                  child: const SiteText('Google Play 测试申请'),
+              if (_notice.isNotEmpty) nativeSiteFeedback(context, _notice),
+              if (_loading) const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              if (_admin.isEmpty && !_loading)
+                NativeSiteSection(
+                  title: '需要管理员权限',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SiteText('请使用 admin 或 super_admin 角色账号登录。'),
+                      if (terminal) ...[
+                        TextField(
+                          controller: _username,
+                          decoration: const InputDecoration(labelText: '管理员账号'),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _password,
+                          obscureText: true,
+                          onSubmitted: (_) {
+                            if (!_saving) _login();
+                          },
+                          decoration: const InputDecoration(labelText: '密码'),
+                        ),
+                        const SizedBox(height: 16),
+                        if (_needsFactor)
+                          TwoFactorField(
+                            controller: _factor,
+                            busy: _saving,
+                            onSubmit: _login,
+                          ),
+                        FilledButton(
+                          onPressed: _saving ? null : _login,
+                          child: Text(_saving ? '登录中…' : '登录管理终端'),
+                        ),
+                      ],
+                      TextButton(
+                        onPressed: () async {
+                          await showSiteLogin(context, c);
+                          if (mounted) await _verify();
+                        },
+                        child: const SiteText('使用站点管理员账号登录'),
+                      ),
+                    ],
+                  ),
                 ),
+              if (_admin.isNotEmpty) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (_admin['role'] == 'super_admin') ...[
+                      TextButton(
+                        onPressed: () =>
+                            widget.onGo('/admin/account-deletions'),
+                        child: const SiteText('注销申请'),
+                      ),
+                      TextButton(
+                        onPressed: () => widget.onGo('/admin/play-testing'),
+                        child: const SiteText('Google Play 测试申请'),
+                      ),
+                    ],
+                    for (final panel in panels)
+                      ChoiceChip(
+                        label: Text(_panels[panel]!),
+                        selected: _panel == panel,
+                        onSelected: _saving ? null : (_) => _openPanel(panel),
+                      ),
+                    if (terminal && !_terminalSession)
+                      TextButton(
+                        onPressed: _saving
+                            ? null
+                            : () {
+                                setState(() {
+                                  _admin = {};
+                                  _rows = [];
+                                  _values = {};
+                                });
+                              },
+                        child: const SiteText('验证终端账号'),
+                      ),
+                    if (terminal)
+                      TextButton(
+                        onPressed: _saving
+                            ? null
+                            : () async {
+                                try {
+                                  // The website revokes the paired site and terminal
+                                  // sessions together. Clear Room's in-memory identity
+                                  // and scoped private state through the same action.
+                                  await c.logout();
+                                  if (mounted) {
+                                    setState(() {
+                                      _admin = {};
+                                      _values = {};
+                                      _rows = [];
+                                    });
+                                  }
+                                } catch (e) {
+                                  if (mounted) setState(() => _error = '$e');
+                                }
+                              },
+                        child: const SiteText('退出终端'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                _content(),
               ],
-              for (final panel in panels)
-                ChoiceChip(
-                  label: Text(_panels[panel]!),
-                  selected: _panel == panel,
-                  onSelected: _saving
-                      ? null
-                      : (_) {
-                          setState(() {
-                            _panel = panel;
-                            _page = 1;
-                            _status = 'all';
-                            _search.clear();
-                            _rows = [];
-                            _values = {};
-                            _notice = '';
-                          });
-                          _load();
-                        },
-                ),
-              if (terminal && !_terminalSession)
-                TextButton(
-                  onPressed: _saving
-                      ? null
-                      : () {
-                          setState(() {
-                            _admin = {};
-                            _rows = [];
-                            _values = {};
-                          });
-                        },
-                  child: const SiteText('验证终端账号'),
-                ),
-              if (terminal)
-                TextButton(
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          try {
-                            if (_terminalSession) {
-                              await (c.site as SiteDataService).request(
-                                c.settings.siteUrl,
-                                'POST',
-                                '/api/admin/logout',
-                              );
-                            } else {
-                              await c.logout();
-                            }
-                            if (mounted) {
-                              setState(() {
-                                _admin = {};
-                                _values = {};
-                                _rows = [];
-                              });
-                            }
-                          } catch (e) {
-                            if (mounted) setState(() => _error = '$e');
-                          }
-                        },
-                  child: const SiteText('退出终端'),
-                ),
             ],
           ),
-          const SizedBox(height: 20),
-          _content(),
-        ],
-      ],
-    ),
   );
 }

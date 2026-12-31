@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Brightness;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tsukuyomi_space_app/core/app_theme_controller.dart';
@@ -29,6 +30,42 @@ class DelayedThemeStorage extends MemoryStorage {
 }
 
 void main() {
+  test(
+    'system follows OS brightness and explicit choices stay pinned on resume',
+    () async {
+      final storage = MemoryStorage();
+      final theme = AppThemeController(storage, brightness: Brightness.dark);
+      addTearDown(theme.dispose);
+      await theme.restore();
+      expect(theme.mode, 'system');
+      expect(theme.dark, true);
+      theme.updateBrightness(Brightness.light);
+      expect(theme.dark, false);
+      await theme.setDark(false);
+      await theme.resume(Brightness.dark);
+      expect(theme.dark, false);
+      await theme.select('system');
+      expect(theme.dark, true);
+      expect(storage.drafts[AppThemeController.storageKey], 'system');
+      storage.drafts[AppThemeController.storageKey] = 'light';
+      await theme.resume(Brightness.dark);
+      expect(theme.mode, 'light');
+      expect(theme.dark, false);
+    },
+  );
+  test('a failed manual choice is not overwritten on resume', () async {
+    final storage = DelayedThemeStorage();
+    final theme = AppThemeController(storage, brightness: Brightness.light);
+    addTearDown(theme.dispose);
+    final result = theme.select('dark');
+    await Future<void>.delayed(Duration.zero);
+    storage.gates.single.completeError(StateError('offline storage'));
+    expect(await result, false);
+    expect(theme.saved, false);
+    await theme.resume(Brightness.light);
+    expect(storage.reads, 0);
+    expect(theme.dark, true);
+  });
   test(
     'defaults to light and restores a persisted dark choice after restart',
     () async {

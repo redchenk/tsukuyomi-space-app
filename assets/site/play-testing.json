@@ -111,7 +111,13 @@
     "dataBody": "我们保存报名邮箱、选填的设备信息、同意说明的版本、申请时间和邀请处理状态，用于本次测试名单、邀请及反馈联络。邮箱会由站长加入 Google Play Console 测试名单，由 Google 按其规则处理。资料不公开展示，仅超级管理员可查看或导出。",
     "contact": "如需查阅、更正或删除，请用报名邮箱联系",
     "privacyFull": "完整隐私政策",
-    "googleGuide": "Google 官方加入说明"
+    "googleGuide": "Google 官方加入说明",
+    "guideLines": [
+      "在 Google Play 确认正在使用的账号。",
+      "登记邮箱，等待测试邀请。",
+      "用相同账号打开邀请，选择成为测试者。",
+      "在 Google Play 安装测试版，按邀请里的方式反馈。"
+    ]
   },
   "en": {
     "steps": [
@@ -218,6 +224,12 @@
     "dataBody": "We store your email, optional device details, consent version, submission time and invitation status for this test. The administrator will add your email to the Google Play Console tester list, where Google processes it under its policies. These details are private and available only to the super administrator.",
     "contact": "To access, correct or delete your application, contact us from your registered email at",
     "privacyFull": "Full Privacy Policy",
-    "googleGuide": "Google testing guide"
+    "googleGuide": "Google testing guide",
+    "guideLines": [
+      "Check which account you use in Google Play.",
+      "Apply with that email and wait for an invitation.",
+      "Open your invitation with the same account and opt in.",
+      "Install the test build in Google Play and send feedback as described in the invitation."
+    ]
   }
 }

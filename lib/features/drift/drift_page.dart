@@ -1,4 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+
+import '../../core/site_theme.dart';
+import '../site/edition_widgets.dart';
+import '../site/edition_data.dart';
+import '../site/site_icon.dart';
 
 import 'package:flutter/material.dart';
 
@@ -10,6 +18,8 @@ import '../site/native_site_shell.dart';
 import '../site/site_widgets.dart';
 import 'drift_submissions.dart';
 import 'drift_lantern_scene.dart';
+
+part 'drift_mailbox.dart';
 
 class DriftPage extends StatefulWidget {
   const DriftPage({
@@ -31,10 +41,112 @@ class DriftPage extends StatefulWidget {
 
 class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
   late final submissions = DriftSubmissions(c.storage);
-  final draft = TextEditingController(), reply = TextEditingController();
+  final regularDraft = TextEditingController(),
+      dailyDraft = TextEditingController(),
+      reply = TextEditingController();
   final replyDrafts = <String, String>{};
   final replied = <String>{};
-  bool sealed = false;
+  TextEditingController get draft => daily ? dailyDraft : regularDraft;
+  bool sealed = false, stale = false;
+  int listEpoch = 0, total = 0, inspiration = -1;
+  String lastSent = '';
+  Timer? promptTimer;
+  Map<String, String> get query => Uri.parse(widget.path).queryParameters;
+  String get firstFilter =>
+      query['bottle'] != null ||
+          const ['bottles', 'chat'].contains(query['tab'])
+      ? 'all'
+      : 'received';
+  void _start() {
+    page = 1;
+    pages = 1;
+    total = 0;
+    filter = firstFilter;
+    unawaited(_load());
+    if (!permitted || widget.admin) return;
+    final bottle = query['bottle'];
+    if (bottle != null && RegExp(r'^[1-9][0-9]*$').hasMatch(bottle)) {
+      unawaited(_run(() => _open(bottle)));
+    } else if (query['daily'] == '1' || query['tab'] == 'write') {
+      unawaited(_run(() => _write(query['daily'] == '1')));
+    }
+  }
+
+  void _change(VoidCallback fn) => setState(fn);
+  void _hide() {
+    if (sent) {
+      _finish();
+      return;
+    }
+    if (busy) return;
+    refresh?.cancel();
+    promptTimer?.cancel();
+    readEpoch++;
+    if (thread != null) replyDrafts['${thread!['bottle']['id']}'] = reply.text;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      thread = null;
+      writing = false;
+      sealed = false;
+      error = '';
+      translated = '';
+    });
+  }
+
+  void _finish() {
+    if (mounted && sent) setState(() => sent = false);
+  }
+
+  void _login([String? next]) => widget.onGo(
+    Uri(
+      path: '/login',
+      queryParameters: {'redirect': next ?? widget.path},
+    ).toString(),
+  );
+  Future<void> _pick() async {
+    final found = await _request('POST', '/api/drift/pick');
+    if (found == null) {
+      setState(() => notice = '湖面暂时没有新的来信');
+      return;
+    }
+    final id = '${found['id']}';
+    await _open(id);
+    if (!mounted || '${thread?['bottle']?['id']}' != id) return;
+    setState(() => sealed = true);
+    await _load(next: 'received', number: 1);
+  }
+
+  bool _starred(Map b) => b['bookmarked'] == 1 || b['bookmarked'] == true;
+  Future<void> _star() async {
+    final bottle = mapOf(thread?['bottle']);
+    if (c.account == null || '${bottle['recipient_id']}' != c.account!.id) {
+      return;
+    }
+    final id = '${bottle['id']}';
+    readEpoch++;
+    final result = mapOf(
+      await _request(
+        _starred(bottle) ? 'DELETE' : 'POST',
+        '/api/drift/$id/bookmark',
+      ),
+    );
+    if (!mounted || '${thread?['bottle']?['id']}' != id) return;
+    final saved = _starred(result);
+    setState(() {
+      thread!['bottle'] = {...bottle, 'bookmarked': saved ? 1 : 0};
+      for (final b in bottles) {
+        if ('${b['id']}' == id) b['bookmarked'] = saved ? 1 : 0;
+      }
+      if (!saved && filter == 'saved') {
+        bottles = bottles.where((b) => '${b['id']}' != id).toList();
+        total = math.max(0, total - 1);
+      }
+    });
+    if (filter == 'saved' && !saved) {
+      await _load(number: bottles.isEmpty && page > 1 ? page - 1 : page);
+    }
+  }
+
   Map<String, dynamic>? thread, prompt, writingPrompt, pendingDaily;
   List<Map<String, dynamic>> bottles = [], moderationReplies = [];
   String owner = '', filter = 'all', notice = '', error = '', translated = '';
@@ -78,7 +190,7 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     owner = c.scope;
     c.addListener(_scope);
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _start();
   }
 
   void _scope() {
@@ -87,7 +199,14 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     epoch++;
     readEpoch++;
     refresh?.cancel();
-    draft.clear();
+    regularDraft.clear();
+    dailyDraft.clear();
+    promptTimer?.cancel();
+    lastSent = '';
+    writingPrompt = null;
+    moderationReplies = [];
+    inspiration = -1;
+    stale = false;
     reply.clear();
     replyDrafts.clear();
     replied.clear();
@@ -104,7 +223,7 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
       busy = false;
       error = '';
     });
-    _load();
+    _start();
   }
 
   Future<dynamic> _request(
@@ -143,8 +262,9 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _load() async {
-    final current = epoch;
+  Future<void> _load({String? next, int? number}) async {
+    final current = epoch, serial = ++listEpoch;
+    final target = next ?? filter;
     if (!permitted) {
       if (mounted) setState(() => loading = false);
       return;
@@ -153,54 +273,58 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     try {
       if (widget.admin) {
         final data = mapOf(await _request('GET', '/api/admin/drift'));
-        if (current != epoch || !mounted) return;
+        if (current != epoch || serial != listEpoch || !mounted) return;
         setState(() {
           bottles = rowsOf(data['bottles']);
           moderationReplies = rowsOf(data['replies']);
         });
       } else {
         final data = mapOf(
-          await _request('GET', '/api/drift?page=$page&filter=$filter'),
+          await _request(
+            'GET',
+            '/api/drift?page=${number ?? page}&filter=$target',
+          ),
         );
-        if (current != epoch || !mounted) return;
+        if (current != epoch || serial != listEpoch || !mounted) return;
         setState(() {
           bottles = rowsOf(data['items']);
+          filter = target;
+          total = (data['total'] as num?)?.toInt() ?? bottles.length;
           page = (data['page'] as num? ?? 1).toInt();
           pages = (data['totalPages'] as num? ?? 1).toInt();
         });
-        prompt = mapOf(await _request('GET', '/api/drift/daily-prompt'));
-        final bottle = Uri.parse(widget.path).queryParameters['bottle'];
-        if (thread == null &&
-            bottle != null &&
-            RegExp(r'^[1-9][0-9]*$').hasMatch(bottle)) {
-          await _open(bottle);
-        }
       }
     } catch (e) {
       if (mounted && current == epoch) {
         setState(() => error = e is ApiFailure ? e.message : '无法加载来信');
       }
     } finally {
-      if (mounted && current == epoch) setState(() => loading = false);
+      if (mounted && current == epoch && serial == listEpoch) {
+        setState(() => loading = false);
+      }
     }
   }
 
   Future<void> _open(String id) async {
+    promptTimer?.cancel();
     final request = ++readEpoch;
     final data = mapOf(
       await _request('GET', '/api/drift/${Uri.encodeComponent(id)}'),
     );
     if (!mounted || request != readEpoch) return;
-    if (thread != null) replyDrafts['${thread!['bottle']['id']}'] = reply.text;
+    if (thread != null && '${thread!['bottle']['id']}' != id) {
+      replyDrafts['${thread!['bottle']['id']}'] = reply.text;
+    }
     setState(() {
       if (data['bottle'].toString() != thread?['bottle'].toString() ||
           data['replies'].toString() != thread?['replies'].toString()) {
         translated = '';
       }
       if ('${thread?['bottle']?['id']}' != id) sealed = false;
+      final previous = '${thread?['bottle']?['id']}';
       thread = data;
       writing = false;
-      reply.text = replyDrafts[id] ?? '';
+      if (previous != id) reply.text = replyDrafts[id] ?? '';
     });
     refresh?.cancel();
     refresh = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -212,21 +336,56 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _write(bool daily) async {
+  Future<void> _checkPrompt() async {
+    final active = writingPrompt;
+    if (!writing || !daily || pendingDaily != null || active == null || busy) {
+      return;
+    }
+    try {
+      final fresh = mapOf(await _request('GET', '/api/drift/daily-prompt'));
+      if (!mounted ||
+          !identical(active, writingPrompt) ||
+          pendingDaily != null ||
+          !writing) {
+        return;
+      }
+      setState(() {
+        prompt = fresh;
+        stale = active['id'] != fresh['id'] || active['date'] != fresh['date'];
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _write(bool topic) async {
     refresh?.cancel();
-    if (daily) prompt = mapOf(await _request('GET', '/api/drift/daily-prompt'));
+    readEpoch++;
+    promptTimer?.cancel();
+    if (topic && pendingDaily == null) {
+      prompt = mapOf(await _request('GET', '/api/drift/daily-prompt'));
+      writingPrompt = Map.of(prompt!);
+    }
     if (!mounted) return;
     setState(() {
-      this.daily = daily;
-      writingPrompt = daily ? Map.of(prompt!) : null;
+      daily = topic;
+      stale = false;
       writing = true;
       thread = null;
       sent = false;
     });
+    if (topic) {
+      promptTimer = Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => _checkPrompt(),
+      );
+    }
   }
 
   Future<void> _send() async {
-    if (draft.text.trim().isEmpty) return;
+    if (draft.text.trim().isEmpty || daily && stale && pendingDaily == null) {
+      return;
+    }
+    final identity = owner;
+    FocusManager.instance.primaryFocus?.unfocus();
     final promptDate = pendingDaily?['promptDate'] ?? writingPrompt?['date'];
     final promptId = pendingDaily?['promptId'] ?? writingPrompt?['id'];
     final scope = '$owner:${daily ? 'daily:$promptDate:$promptId' : 'bottle'}';
@@ -237,6 +396,7 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
       if (daily) 'promptDate': writingPrompt?['date'],
       if (daily) 'promptId': writingPrompt?['id'],
     });
+    if (!mounted || identity != owner) return;
     if (daily) pendingDaily = payload;
     dynamic result;
     try {
@@ -246,23 +406,54 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
         payload,
       );
     } catch (e) {
-      if (e is ApiFailure && e.status != null && e.status! < 500) {
+      if (!mounted || identity != owner) return;
+      if (daily && e is ApiFailure && e.code == 'DRIFT_PROMPT_CHANGED') {
+        pendingDaily = null;
+        stale = true;
+        await _write(true);
+        if (mounted) {
+          setState(() => notice = siteTr(context, 'drift.promptChanged'));
+        }
+        return;
+      }
+      if (daily &&
+          e is ApiFailure &&
+          e.status != null &&
+          e.status! < 500 &&
+          e.code != 'DRIFT_SUBMISSION_UNKNOWN') {
         pendingDaily = null;
       }
       rethrow;
     }
     await submissions.complete(scope, '${payload['requestId']}');
-    if (!mounted) return;
+    if (!mounted || identity != owner) return;
+    promptTimer?.cancel();
+    final receipt = mapOf(result),
+        award = mapOf(mapOf(receipt['growth'])['award']);
     setState(() {
-      pendingDaily = null;
+      if (daily) pendingDaily = null;
       draft.clear();
       writing = false;
-      sent = true;
-      filter = 'sent';
-      page = 1;
-      notice = '来信已放入湖中 · ${_status(mapOf(result))}';
+      sent =
+          !MediaQuery.disableAnimationsOf(context) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      lastSent = '${receipt['id'] ?? ''}';
+      notice =
+          award['awarded'] == true && award['eventKey'] == 'daily_drift_prompt'
+          ? siteTr(
+              context,
+              'drift.questCompleted',
+              params: {'xp': '${award['xp']}'},
+            )
+          : "${siteTr(context, daily ? 'drift.dailySaved' : 'drift.saved')} · ${siteTranslate(context, _status(receipt))}";
     });
-    await _load();
+    await _load(next: 'sent', number: 1);
+    if (mounted && identity == owner && error.isNotEmpty) {
+      setState(() {
+        notice = siteTr(context, 'drift.savedRefreshFailed');
+        error = '';
+      });
+    }
   }
 
   Future<void> _reply() async {
@@ -354,6 +545,9 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
       refresh?.cancel();
+      _finish();
+    } else if (writing && daily) {
+      unawaited(_checkPrompt());
     } else if (thread != null) {
       _open('${thread!['bottle']['id']}').catchError((_) {});
     }
@@ -366,219 +560,170 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
     refresh?.cancel();
     c.removeListener(_scope);
     WidgetsBinding.instance.removeObserver(this);
-    draft.dispose();
+    promptTimer?.cancel();
+    regularDraft.dispose();
+    dailyDraft.dispose();
     reply.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => NativeSiteShell(
-    controller: c,
-    title: widget.admin ? '来信审核' : '星海来信',
-    onGo: widget.onGo,
-    onTheme: widget.onTheme,
-    onRefresh: _load,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!widget.admin) DriftLanternScene(sent: sent),
-        const SizedBox(height: 16),
-        if (loading) const LinearProgressIndicator(),
-        if (notice.isNotEmpty)
-          Padding(padding: const EdgeInsets.all(12), child: Text(notice)),
-        if (error.isNotEmpty)
-          Padding(padding: const EdgeInsets.all(12), child: Text(error)),
-        if (!permitted)
-          SiteCard(
-            child: Column(
-              children: [
-                SiteText(
-                  widget.admin ? '仅管理员可查看来信审核' : '登录后写信、拾起一封来信，或查看自己的信件。',
-                ),
-                TextButton(
-                  onPressed: () => widget.onGo('/login?redirect=%2Fdrift'),
-                  child: const SiteText('登录'),
-                ),
-              ],
+  Widget build(BuildContext context) {
+    final overlay = writing || thread != null;
+    return PopScope(
+      canPop: !overlay && !sent,
+      onPopInvokedWithResult: (done, _) {
+        if (!done) _hide();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          if (overlay || sent)
+            const SingleActivator(LogicalKeyboardKey.escape): _hide,
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: overlay || sent,
+              child: NativeSiteShell(
+                controller: c,
+                title: widget.admin ? '来信审核' : '星海来信',
+                onGo: widget.onGo,
+                onTheme: widget.onTheme,
+                onRefresh: () async {
+                  if (!busy) {
+                    error = '';
+                    await _load();
+                  }
+                },
+                child: !widget.admin
+                    ? _mailbox()
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (loading) const LinearProgressIndicator(),
+                          if (notice.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(notice),
+                            ),
+                          if (error.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(error),
+                            ),
+                          if (!permitted)
+                            SiteCard(
+                              child: Column(
+                                children: [
+                                  SiteText(
+                                    widget.admin
+                                        ? '仅管理员可查看来信审核'
+                                        : '登录后写信、拾起一封来信，或查看自己的信件。',
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        widget.onGo('/login?redirect=%2Fdrift'),
+                                    child: const SiteText('登录'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else if (widget.admin) ...[
+                            for (final group in [
+                              ('bottles', bottles),
+                              ('replies', moderationReplies),
+                            ])
+                              for (final item in group.$2)
+                                SiteCard(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text('${item['content']}'),
+                                      Wrap(
+                                        children: [
+                                          for (final decision in [
+                                            ('approved', '通过'),
+                                            ('rejected', '拒绝'),
+                                          ])
+                                            TextButton(
+                                              onPressed: busy
+                                                  ? null
+                                                  : () => _run(() async {
+                                                      await _request(
+                                                        'POST',
+                                                        '/api/admin/drift/${group.$1}/${item['id']}',
+                                                        {'status': decision.$1},
+                                                      );
+                                                      await _load();
+                                                    }),
+                                              child: Text(decision.$2),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            if (bottles.isEmpty && moderationReplies.isEmpty)
+                              const SiteText('暂无待审核来信'),
+                          ],
+                        ],
+                      ),
+              ),
             ),
-          )
-        else if (widget.admin) ...[
-          for (final group in [
-            ('bottles', bottles),
-            ('replies', moderationReplies),
-          ])
-            for (final item in group.$2)
-              SiteCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${item['content']}'),
-                    Wrap(
-                      children: [
-                        for (final decision in [
-                          ('approved', '通过'),
-                          ('rejected', '拒绝'),
-                        ])
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => _run(() async {
-                                    await _request(
-                                      'POST',
-                                      '/api/admin/drift/${group.$1}/${item['id']}',
-                                      {'status': decision.$1},
-                                    );
-                                    await _load();
-                                  }),
-                            child: Text(decision.$2),
-                          ),
-                      ],
+            if (overlay) ...[
+              ModalBarrier(
+                color: const Color(0x620b1328),
+                dismissible: !busy,
+                onDismiss: _hide,
+                semanticsLabel: siteTranslate(context, '关闭'),
+              ),
+              Material(
+                type: MaterialType.transparency,
+                child: SafeArea(
+                  child: AnimatedPadding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.viewInsetsOf(context).bottom,
                     ),
-                  ],
+                    duration: const Duration(milliseconds: 150),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 672),
+                        child: FocusScope(
+                          autofocus: true,
+                          child: SingleChildScrollView(
+                            key: ValueKey(writing ? 'writer' : 'thread'),
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (error.isNotEmpty || notice.isNotEmpty)
+                                  SiteCard(
+                                    padding: EdgeInsets.zero,
+                                    child: _feedback,
+                                  ),
+                                if (writing) _writer() else _thread(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-          if (bottles.isEmpty && moderationReplies.isEmpty)
-            const SiteText('暂无待审核来信'),
-        ] else ...[
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              FilledButton(
-                onPressed: busy ? null : () => _run(() => _write(false)),
-                child: const SiteText('写一封信'),
-              ),
-              OutlinedButton(
-                onPressed: busy ? null : () => _run(() => _write(true)),
-                child: const SiteText('今日命题'),
-              ),
-              OutlinedButton(
-                onPressed: busy
-                    ? null
-                    : () => _run(() async {
-                        final found = await _request('POST', '/api/drift/pick');
-                        if (found == null) {
-                          setState(() => notice = '湖面暂时没有新的来信');
-                        } else {
-                          await _open('${found['id']}');
-                          if (mounted &&
-                              '${thread?['bottle']?['id']}' ==
-                                  '${found['id']}') {
-                            setState(() => sealed = true);
-                          }
-                        }
-                      }),
-                child: const SiteText('拾起一封来信'),
               ),
             ],
-          ),
-          const SizedBox(height: 16),
-          if (writing)
-            SiteCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SiteText(daily ? '今日命题' : '写给有缘人'),
-                  if (daily)
-                    Text(
-                      '${writingPrompt?['text']?[lang] ?? writingPrompt?['text']?['zh'] ?? ''}',
-                      style: const TextStyle(fontSize: 20),
-                    ),
-                  TextField(
-                    controller: draft,
-                    maxLines: 8,
-                    maxLength: 2000,
-                    readOnly: busy || pendingDaily != null,
-                    decoration: const InputDecoration(hintText: '写下想说的话…'),
-                  ),
-                  if (pendingDaily != null)
-                    const SiteText('上次提交结果尚未确认，重试将查询同一封来信。'),
-                  FilledButton(
-                    onPressed: busy ? null : () => _run(_send),
-                    child: SiteText(pendingDaily != null ? '重试确认' : '放灯入湖'),
-                  ),
-                ],
-              ),
-            ),
-          if (thread != null) _thread(),
-          if (!writing && thread == null) ...[
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final f in [
-                  ('all', '全部来信'),
-                  ('sent', '寄出的信'),
-                  ('received', '拾起的信'),
-                ])
-                  ChoiceChip(
-                    label: SiteText(f.$2),
-                    selected: filter == f.$1,
-                    onSelected: busy
-                        ? null
-                        : (_) => _run(() async {
-                            setState(() {
-                              filter = f.$1;
-                              page = 1;
-                            });
-                            await _load();
-                          }),
-                  ),
-              ],
-            ),
-            if (bottles.isEmpty && !loading)
-              const Padding(
-                padding: EdgeInsets.all(28),
-                child: SiteText('还没有来信，先写下一句心事吧。'),
-              ),
-            for (final bottle in bottles)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: SiteCard(
-                  child: ListTile(
-                    title: Text(
-                      '${bottle['content']}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      '${_status(bottle)} · ${bottle['created_at'] ?? ''}',
-                    ),
-                    onTap: busy
-                        ? null
-                        : () => _run(() => _open('${bottle['id']}')),
-                  ),
-                ),
-              ),
-            Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: busy || page <= 1
-                      ? null
-                      : () => _run(() async {
-                          page--;
-                          await _load();
-                        }),
-                  child: const SiteText('上一页'),
-                ),
-                Text('$page / $pages'),
-                TextButton(
-                  onPressed: busy || page >= pages
-                      ? null
-                      : () => _run(() async {
-                          page++;
-                          await _load();
-                        }),
-                  child: const SiteText('下一页'),
-                ),
-              ],
-            ),
+            if (sent) ...[
+              const ModalBarrier(dismissible: false),
+              DriftLanternScene(finish: _finish),
+            ],
           ],
-        ],
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
+
   Widget _thread() {
     final bottle = mapOf(thread!['bottle']),
         replies = rowsOf(thread!['replies']),
@@ -632,20 +777,52 @@ class _DriftPageState extends State<DriftPage> with WidgetsBindingObserver {
               const Expanded(
                 child: SiteText('月光下的来信', style: TextStyle(fontSize: 22)),
               ),
+              if ('${bottle['recipient_id']}' == c.account?.id)
+                IconButton(
+                  key: const ValueKey('drift-bookmark'),
+                  tooltip: siteTranslate(
+                    context,
+                    _starred(bottle) ? '取消收藏' : '收藏来信',
+                  ),
+                  isSelected: _starred(bottle),
+                  onPressed: busy ? null : () => _run(_star),
+                  selectedIcon: const Icon(
+                    Icons.star_rounded,
+                    color: Color(0xffda9638),
+                  ),
+                  icon: const Icon(Icons.star_outline_rounded),
+                ),
               IconButton(
-                tooltip: '收好来信',
-                onPressed: () {
-                  refresh?.cancel();
-                  readEpoch++;
-                  replyDrafts['${bottle['id']}'] = reply.text;
-                  setState(() => thread = null);
-                },
+                tooltip: siteTranslate(context, '收好来信'),
+                onPressed: busy ? null : _hide,
                 icon: const Icon(Icons.close),
               ),
             ],
           ),
-          SelectableText('${bottle['content']}'),
-          Text(_status(bottle)),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            children: [
+              Text(
+                userDisplayName(bottle),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(dateText(bottle['created_at'])),
+              SiteText(_status(bottle)),
+            ],
+          ),
+          if (bottle['dailyPrompt'] != null)
+            Text(
+              _promptText(bottle['dailyPrompt']),
+              style: TextStyle(color: SitePalette.of(context).accent),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: SelectableText(
+              '${bottle['content']}',
+              style: const TextStyle(fontSize: 17, height: 2),
+            ),
+          ),
           for (final r in replies)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),

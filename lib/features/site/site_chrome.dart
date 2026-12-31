@@ -70,6 +70,7 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
   SiteChromeController(
     this.room, {
     this.hideDomesticRegistration = false,
+    this.onCampaign,
     String initialPath = '/',
     DateTime Function()? now,
   }) : now = now ?? DateTime.now {
@@ -86,6 +87,7 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
   static const unreadPollInterval = Duration(seconds: 60);
   final RoomController room;
   final bool hideDomesticRegistration;
+  final ValueChanged<bool>? onCampaign;
   final DateTime Function() now;
   String _owner = '', _origin = '', _route = '';
   String _viewPath = '/';
@@ -138,7 +140,9 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
   void start() {
     if (_disposed || _started) return;
     _started = true;
-    unawaited(loadBeian());
+    // The first settings request must use the restored origin and session.
+    // Even restoring an empty cookie advances SiteClient.sessionRevision.
+    if (!room.loading) unawaited(loadBeian());
     _restartPolling();
     unawaited(refreshUnread());
     unawaited(recordDailyView());
@@ -149,7 +153,10 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
     final becameReady = _waitingForInitialization && !room.loading;
     _waitingForInitialization = room.loading;
     if (_owner == owner) {
-      if (_started && becameReady) unawaited(recordDailyView());
+      if (_started && becameReady) {
+        unawaited(loadBeian());
+        unawaited(recordDailyView());
+      }
       return;
     }
     final nextOrigin = origin;
@@ -159,21 +166,25 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
     unread = 0;
     _latestUnread = 0;
     _viewedInbox = 0;
-    if (_origin != nextOrigin) {
+    final originChanged = _origin != nextOrigin;
+    if (originChanged) {
       _origin = nextOrigin;
       _settingsRevision++;
       _routeRevision++;
       _settingsFuture = null;
       _settings = null;
+      onCampaign?.call(false);
       _settingsAt = null;
       popup = null;
       beian = const SiteBeian();
       publicStats = {};
       _pendingVisit = false;
-      if (_started) unawaited(loadBeian());
     }
     _notify();
     if (_started) {
+      if (!room.loading && (originChanged || becameReady)) {
+        unawaited(loadBeian());
+      }
       _restartPolling();
       unawaited(refreshUnread());
       unawaited(recordDailyView());
@@ -193,6 +204,7 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
     _visible = visible;
     _restartPolling();
     if (visible && _started) {
+      if (onCampaign != null) unawaited(loadBeian());
       unawaited(refreshUnread());
       unawaited(recordDailyView());
     }
@@ -400,6 +412,7 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
       final data = response['data'];
       _settings = data is Map ? Map<String, dynamic>.from(data) : {};
       _settingsAt = now();
+      onCampaign?.call(_settings!['newYear2027Enabled'] == true);
       return Map.of(_settings!);
     } finally {
       if (ticket == _settingsRevision) _settingsFuture = null;
@@ -407,7 +420,17 @@ class SiteChromeController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> loadBeian() async {
-    if (hideDomesticRegistration || _disposed) return;
+    if (_disposed || room.loading) return;
+    if (hideDomesticRegistration) {
+      if (onCampaign != null) {
+        try {
+          await publicSettings();
+        } catch (_) {
+          /* keep the current appearance offline */
+        }
+      }
+      return;
+    }
     final current = origin, key = 'tsukuyomi_beian_public_settings:$origin';
     try {
       final cached = await room.storage.draft(key);
@@ -531,7 +554,7 @@ class SiteNotificationBadge extends StatelessWidget {
     final badge = Badge(
       isLabelVisible: count > 0,
       backgroundColor: SitePalette.of(context).primary,
-      textColor: Colors.white,
+      textColor: SitePalette.of(context).onPrimary,
       child: Icon(Icons.notifications_none, size: size),
     );
     if (chrome?.pulseInbox != true || MediaQuery.disableAnimationsOf(context)) {
