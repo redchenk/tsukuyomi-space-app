@@ -68,7 +68,8 @@ jobs:
   quality:
     needs: metadata
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    # Keep every serial regression, including the 30 full-site UI combinations.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
