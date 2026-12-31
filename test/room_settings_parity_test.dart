@@ -228,25 +228,39 @@ void main() {
       }
       expect(find.text('保存修改'), findsNothing);
       if (width == 390) {
+        // The site now leads with the scene picker and places the eight
+        // settings categories below it in the same scrollable document.
         expect(
-          tester
-              .getBottomLeft(find.byKey(const Key('settings-category-debug')))
-              .dy,
+          tester.getTopLeft(find.byKey(const Key('settings-scene-winter'))).dy,
           lessThan(844),
         );
+        final debug = find.byKey(const Key('settings-category-debug'));
+        await tester.ensureVisible(debug);
+        expect(tester.getBottomLeft(debug).dy, lessThanOrEqualTo(844));
       }
+      await tester.ensureVisible(
+        find.byKey(const Key('settings-category-knowledge')),
+      );
       await tester.tap(find.byKey(const Key('settings-category-knowledge')));
       await tester.pumpAndSettle();
       final persona = find.widgetWithText(TextFormField, '希望八千代怎样认识你');
       await tester.ensureVisible(persona);
       await tester.enterText(persona, '未保存的介绍');
       await tester.pump();
+      await tester.ensureVisible(find.text('全部设置').first);
       await tester.tap(find.text('全部设置').first);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('settings-category-tts')),
+      );
       await tester.tap(find.byKey(const Key('settings-category-tts')));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('全部设置').first);
       await tester.tap(find.text('全部设置').first);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('settings-category-knowledge')),
+      );
       await tester.tap(find.byKey(const Key('settings-category-knowledge')));
       await tester.pumpAndSettle();
       expect(find.text('未保存的介绍'), findsOneWidget);

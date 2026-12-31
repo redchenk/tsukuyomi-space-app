@@ -91,15 +91,7 @@ void main() {
     (tester) async {
       final shadows = await mount(tester);
       addTearDown(() => debugDisableShadows = shadows);
-      for (final path in [
-        '/chatroom',
-        '/stage',
-        '/gallery',
-        '/plaza',
-        '/wiki',
-        '/game',
-        '/download',
-      ]) {
+      for (final path in ['/hub', '/stage', '/gallery', '/plaza', '/wiki']) {
         expect(
           find.byKey(ValueKey('site-navigation-link-$path')),
           findsOneWidget,
@@ -107,6 +99,19 @@ void main() {
       }
       await tester.tap(find.byTooltip('更多'));
       await tester.pumpAndSettle();
+      for (final path in [
+        '/chatroom',
+        '/game',
+        '/download',
+        '/picks',
+        '/online',
+        '/about',
+        '/pages',
+        '/mine',
+        '/',
+      ]) {
+        expect(find.byKey(ValueKey('site-explore-$path')), findsOneWidget);
+      }
       expect(find.text('RSS 订阅'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();

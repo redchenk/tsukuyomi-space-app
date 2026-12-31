@@ -8,7 +8,12 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import '../site/site_widgets.dart' show SiteBackground;
+import '../site/site_icon.dart';
+import '../site/edition_widgets.dart' show editionEdge;
+import 'room_companion.dart';
+import 'room_display.dart';
+import 'room_entrance.dart';
+import 'room_sheet.dart';
 
 import 'package:flutter/services.dart';
 import 'package:tsukuyomi_live2d/tsukuyomi_live2d.dart';
@@ -59,7 +64,7 @@ class RoomPage extends StatefulWidget {
 }
 
 class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
-  final _stageKey = GlobalKey();
+  final _stageKey = GlobalKey<CharacterStageState>();
   final _composerKey = GlobalKey<RoomComposerState>();
   final _messages = RoomMessageCache();
   final _interaction = RoomInteraction();
@@ -259,7 +264,11 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
     }
   }
 
-  Widget _characterStage({required bool mobile, required bool keyboardOpen}) {
+  Widget _characterStage({
+    required bool mobile,
+    required bool keyboardOpen,
+    required double chatWidth,
+  }) {
     if (_imageScope != c.scope) {
       _imageScope = c.scope;
       _messages.clear();
@@ -274,6 +283,8 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
       widget.modelLoader,
       widget.motionLoader,
       mobile,
+      chatWidth,
+      c.display.value,
       keyboardOpen,
       _roomMusic.index,
       _roomMusic.playing,
@@ -283,6 +294,9 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
       _stageStamp = stamp;
       _stageWidget = CharacterStage(
         key: _stageKey,
+        chatWidth: chatWidth,
+        display: c.display.value,
+        inRoom: true,
         voice: c.voice,
         settings: c.settings,
         animation: c.animation,
@@ -291,7 +305,9 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
           showDialog<void>(
             context: context,
             builder: (context) => AlertDialog(
-              title: const SiteText('房间环境'),
+              title: Text(
+                '${siteTranslate(context, roomSceneNames[c.display.value.effectiveScene(RoomStyle(context).palette.season)] ?? '和室')} · ${siteTranslate(context, c.display.value.daylight(RoomStyle(context).dark) ? '白昼' : '月夜')}',
+              ),
               content: AnimatedBuilder(
                 animation: c.workspace,
                 builder: (context, _) => Text(
@@ -299,6 +315,13 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
                 ),
               ),
               actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _settings();
+                  },
+                  child: const SiteText('房间与角色设置'),
+                ),
                 TextButton(
                   onPressed: () => c.workspace.refreshWorld(),
                   child: const SiteText('刷新'),
@@ -347,126 +370,116 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
-      },
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
+    },
+    child: RoomEntrance(
+      display: c.display,
+      enabled: widget.loadNative,
       child: Scaffold(
         resizeToAvoidBottomInset: false,
         body: SafeArea(
           maintainBottomViewPadding: true,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-              final mobile = box.maxWidth <= RoomStyle.breakpoint;
-              final headerHeight = math.max(
-                mobile ? 60.0 : 68.0,
-                MediaQuery.textScalerOf(context).scale(21) * 1.2 +
-                    MediaQuery.textScalerOf(context).scale(10) * 1.2 +
-                    24,
-              );
-              final landscape = mobile && box.maxHeight < 500 && keyboard == 0;
-              final compactKeyboard =
-                  mobile && keyboard > 0 && box.maxHeight - keyboard < 240;
-              final stage = RoomSelector(
-                listenable: _sceneSources,
-                select: () => (
-                  c.scope,
-                  c.settings,
-                  c.workspace.currentWorld['city'],
-                  _roomMusic.index,
-                  _roomMusic.playing,
-                  _roomMusic.loading,
-                ),
-                builder: (_) =>
-                    _characterStage(mobile: mobile, keyboardOpen: keyboard > 0),
-              );
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (!mobile) ...[
-                    const Positioned.fill(
-                      child: SiteBackground(child: SizedBox.shrink()),
-                    ),
-                    Positioned(
-                      left: 24,
-                      right: 24,
-                      top: math.max(104, headerHeight + 36),
-                      bottom: 20,
-                      child: Row(
-                        children: [
-                          Expanded(flex: 138, child: stage),
-                          const SizedBox(width: 17),
-                          Expanded(flex: 100, child: _desktopWorkspace()),
-                        ],
-                      ),
-                    ),
-                  ] else ...[
-                    Positioned.fill(child: stage),
-                    if (!compactKeyboard)
-                      Positioned(
-                        top: headerHeight + 22,
-                        left: 16,
+          child: ListenableBuilder(
+            listenable: c.display,
+            builder: (ctx, _) => RoomDisplayScope(
+              value: c.display.value,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+                  final width = box.maxWidth;
+                  final mobile = width < 768;
+                  final header = mobile ? 58.0 : 72.0;
+                  final compact = box.maxHeight - keyboard < 275;
+                  final rail = math.max(
+                    editionEdge(width).clamp(0.0, 56.0),
+                    (width - 1320) / 2,
+                  );
+                  final panelWidth = math
+                      .min(540.0, (width - rail * 2 - 32) / 2.08)
+                      .clamp(0.0, 540.0);
+                  final display = c.display.value;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        top: header,
                         child: RoomSelector(
-                          listenable: c,
-                          select: () => c.canSend,
-                          builder: (_) => _mobileTools(),
+                          listenable: _sceneSources,
+                          select: () => (
+                            c.scope,
+                            c.settings,
+                            c.workspace.currentWorld['city'],
+                            _roomMusic.index,
+                            _roomMusic.playing,
+                            _roomMusic.loading,
+                          ),
+                          builder: (_) => _characterStage(
+                            mobile: mobile,
+                            keyboardOpen: keyboard > 0,
+                            chatWidth: mobile ? 0 : panelWidth + rail * .72,
+                          ),
                         ),
                       ),
-                    if (!compactKeyboard)
-                      Positioned(
-                        top: headerHeight + 22,
-                        right: 16,
-                        child: _settingsButton(),
-                      ),
-                    if (!_quiet)
-                      Positioned(
-                        key: const Key('mobile-conversation'),
-                        top: compactKeyboard
-                            ? 8
-                            : keyboard > 0
-                            ? math.min(
-                                math.max(134, (box.maxHeight - keyboard) * .24),
-                                math.max(84, box.maxHeight - keyboard - 100),
-                              )
-                            : landscape
-                            ? 134
-                            : box.maxHeight * (box.maxHeight < 700 ? .39 : .44),
-                        left: landscape ? box.maxWidth * .35 : 0,
-                        right: 0,
-                        bottom: keyboard + 12,
-                        child: _panel == '聊天'
-                            ? _conversation(
-                                mobile: true,
-                                keyboard: keyboard > 0,
-                                short: box.maxHeight < 700,
-                              )
-                            : _mobilePanel(),
-                      ),
-                  ],
-                  if (!compactKeyboard && !(mobile && keyboard > 0))
-                    Positioned(
-                      top: mobile ? 10 : 16,
-                      left: mobile
-                          ? 12
-                          : math.max(24, (box.maxWidth - 1320) / 2),
-                      right: mobile
-                          ? 12
-                          : math.max(24, (box.maxWidth - 1320) / 2),
-                      height: headerHeight,
-                      child: _navigation(mobile, box.maxWidth),
-                    ),
-                ],
-              );
-            },
+                      if (!_quiet || !mobile)
+                        RoomSelector(
+                          listenable: c,
+                          select: () => (
+                            c.scope,
+                            c.visibleTurns.isNotEmpty,
+                            c.sendingText.isNotEmpty,
+                          ),
+                          builder: (_) => RoomSheet(
+                            mobile: mobile,
+                            hasUser:
+                                c.visibleTurns.isNotEmpty ||
+                                c.sendingText.isNotEmpty,
+                            chatWidth: panelWidth,
+                            rail: rail,
+                            keyboard: keyboard,
+                            display: display,
+                            header: _companionBar(mobile),
+                            body: (small) => _panel == '聊天'
+                                ? _conversation(
+                                    mobile: mobile,
+                                    keyboard: keyboard > 0 || small,
+                                    short: small || box.maxHeight < 650,
+                                  )
+                                : mobile
+                                ? _mobilePanel()
+                                : _utilityPanel(),
+                          ),
+                        ),
+                      if (mobile && _quiet)
+                        Positioned(
+                          right: 16,
+                          top: header + 12,
+                          child: Material(
+                            color: RoomStyle(context).glass,
+                            shape: const CircleBorder(),
+                            child: _mobileTools(),
+                          ),
+                        ),
+                      if (!compact)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: header,
+                          child: _navigation(mobile, width),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),
-    );
-  }
-
+    ),
+  );
   Widget _navigation(bool mobile, double width) {
     final stamp = (mobile, width, widget.onToggleTheme, widget.onNavigate);
     if (_navigationStamp != stamp) {
@@ -498,39 +511,165 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
     return _navigationWidget!;
   }
 
-  Widget _settingsButton() {
-    final p = RoomStyle(context);
-    return Tooltip(
-      message: siteTranslate(context, '房间设置'),
-      child: TextButton.icon(
-        onPressed: _settings,
-        style: TextButton.styleFrom(
-          backgroundColor: p.glass,
-          foregroundColor: p.ink,
-          minimumSize: const Size(78, 46),
-          side: BorderSide(color: p.line),
-          shape: const StadiumBorder(),
+  Widget _companionBar(bool mobile) => RoomSelector(
+    listenable: _workspaceSources,
+    select: () => (
+      _ready.value,
+      c.generating,
+      c.account?.id,
+      c.sessionExpired,
+      c.canSend,
+    ),
+    builder: (ctx) {
+      final p = RoomStyle(ctx);
+      final online = _ready.value || c.display.value.character != 'live';
+      Widget control(
+        String label,
+        String icon,
+        VoidCallback? invoke, {
+        bool selected = false,
+      }) => IconButton(
+        tooltip: siteTranslate(context, label),
+        onPressed: invoke,
+        style: IconButton.styleFrom(
+          backgroundColor: selected ? p.accent.withValues(alpha: .09) : null,
+          minimumSize: Size(mobile ? 44 : 34, mobile ? 44 : 38),
+          fixedSize: Size(mobile ? 44 : 34, mobile ? 44 : 38),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        icon: const Icon(CupertinoIcons.gear_alt, size: 19),
-        label: const SiteText('设置', style: TextStyle(fontSize: 12)),
-      ),
-    );
-  }
-
+        icon: SiteIcon(
+          icon,
+          size: mobile ? 19 : 16,
+          color: selected ? p.accent : p.ink,
+        ),
+      );
+      final size = mobile ? 34.0 : 42.0;
+      final title = FittedBox(
+        alignment: Alignment.centerLeft,
+        fit: BoxFit.scaleDown,
+        child: Row(
+          children: [
+            ClipOval(
+              child: Image.asset(
+                roomGuideAvatar,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+              ),
+            ),
+            SizedBox(width: mobile ? 10 : 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SiteText(
+                  '八千代房间',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: mobile ? 16 : 19,
+                    fontWeight: FontWeight.w700,
+                    height: 1.4,
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: online ? p.accent : const Color(0xffed8585),
+                      ),
+                      child: const SizedBox.square(dimension: 7),
+                    ),
+                    const SizedBox(width: 6),
+                    SiteText(
+                      c.generating ? '正在认真回应你…' : '在这里，陪着你',
+                      style: TextStyle(
+                        fontSize: mobile ? 11 : 12,
+                        color: p.dark
+                            ? const Color(0xffd0d6e3)
+                            : const Color(0xff435266),
+                        height: 1.6,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      return Container(
+        height: mobile ? 67 : 82,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: p.dark ? Colors.white12 : const Color(0x30324e6b),
+            ),
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (_, box) {
+            final condensed = !mobile && box.maxWidth < 403;
+            final day = c.display.value.daylight(p.dark);
+            return Row(
+              children: [
+                Expanded(
+                  child: Align(alignment: Alignment.centerLeft, child: title),
+                ),
+                if (mobile || condensed) ...[
+                  if (mobile)
+                    control(
+                      '房间环境',
+                      day ? 'sun' : 'moon',
+                      () => _stageKey.currentState?.showScene(),
+                    ),
+                  _mobileTools(),
+                ] else ...[
+                  for (final tab in const {
+                    '聊天': 'message',
+                    '日记': 'book',
+                    '资料': 'user',
+                    '便签': 'note',
+                  }.entries)
+                    control(
+                      tab.key,
+                      tab.value,
+                      () => _selectPanel(tab.key),
+                      selected: _panel == tab.key,
+                    ),
+                  if (desktopAgentSupported)
+                    control(
+                      'Agent',
+                      'bot',
+                      () => _selectPanel('Agent'),
+                      selected: _panel == 'Agent',
+                    ),
+                  control('开始使用与发现功能', 'helpCircle', _help),
+                  control(
+                    '好感度',
+                    'heart',
+                    () => showRoomRelationship(context, c),
+                  ),
+                ],
+                control('房间设置', 'settings', _settings),
+              ],
+            );
+          },
+        ),
+      );
+    },
+  );
   Widget _mobileTools() {
     final p = RoomStyle(context);
-    return Container(
-      width: 46,
-      height: 46,
-      decoration: BoxDecoration(
-        color: p.glass,
-        shape: BoxShape.circle,
-        border: Border.all(color: p.line),
-      ),
+    return SizedBox.square(
+      dimension: 44,
       child: PopupMenuButton<String>(
         tooltip: siteTranslate(context, '房间功能'),
         offset: const Offset(0, 54),
-        icon: const Icon(CupertinoIcons.chat_bubble, size: 23),
+        icon: SiteIcon('message', size: 20, color: p.ink),
         onSelected: (v) {
           if (_roomTabs.containsKey(v)) {
             _selectPanel(v);
@@ -542,6 +681,12 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
             _history();
           } else if (v == 'quiet') {
             setState(() => _quiet = !_quiet);
+          } else if (v == 'character') {
+            _stageKey.currentState?.showRoomControls();
+          } else if (v == 'growth') {
+            _website('/growth');
+          } else if (v == 'relationship') {
+            showRoomRelationship(context, c);
           } else if (v == 'music') {
             _music();
           } else if (v == 'end') {
@@ -575,154 +720,11 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
               ),
             ),
           const PopupMenuItem(value: 'music', child: SiteText('房间音乐')),
+          const PopupMenuItem(value: 'character', child: SiteText('角色与音乐')),
+          const PopupMenuItem(value: 'growth', child: SiteText('月契成长')),
+          const PopupMenuItem(value: 'relationship', child: SiteText('好感度')),
           PopupMenuItem(value: 'quiet', child: Text(_quiet ? '返回聊天' : '安静陪伴')),
           const PopupMenuItem(value: 'end', child: SiteText('结束聊天')),
-        ],
-      ),
-    );
-  }
-
-  Widget _desktopWorkspace() => RoomSelector(
-    listenable: _workspaceSources,
-    select: () =>
-        (c.scope, c.canSend, c.generating, c.turns.isEmpty, _ready.value),
-    builder: (_) => _desktopWorkspaceBody(),
-  );
-
-  Widget _desktopWorkspaceBody() {
-    final p = RoomStyle(context);
-    return Container(
-      key: const Key('desktop-workspace'),
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 11),
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border.all(color: p.line),
-        borderRadius: BorderRadius.circular(21),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              const CharacterAvatar(),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SiteText(
-                      '八千代',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: p.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.circle,
-                          size: 4,
-                          color: _ready.value ? p.success : p.muted,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            c.generating ? '正在认真回应你…' : '在这里，陪着你',
-                            style: TextStyle(fontSize: 10, color: p.muted),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: siteTranslate(context, '查看对话历史'),
-                onPressed: c.turns.isEmpty ? null : _history,
-                icon: const Icon(CupertinoIcons.arrow_uturn_left, size: 17),
-              ),
-              OutlinedButton.icon(
-                onPressed: c.canSend ? _newConversation : null,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 29),
-                  side: BorderSide(color: p.line),
-                ),
-                icon: const Icon(CupertinoIcons.plus, size: 12),
-                label: const SiteText('新建会话', style: TextStyle(fontSize: 10)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            height: math.max(
-              43,
-              MediaQuery.textScalerOf(context).scale(12) * 1.5 + 16,
-            ),
-            margin: const EdgeInsets.only(bottom: 14),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: p.line)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final e in _roomTabs.entries)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: Semantics(
-                              selected: _panel == e.key,
-                              button: true,
-                              child: TextButton.icon(
-                                onPressed: () => _selectPanel(e.key),
-                                style: TextButton.styleFrom(
-                                  backgroundColor: _panel == e.key
-                                      ? p.selected
-                                      : null,
-                                  foregroundColor: _panel == e.key
-                                      ? p.accent
-                                      : p.muted,
-                                  minimumSize: const Size(0, 30),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                  ),
-                                ),
-                                icon: Icon(e.value, size: 16),
-                                label: SiteText(
-                                  e.key,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: siteTranslate(context, '开始使用与发现功能'),
-                  onPressed: _help,
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(30, 30),
-                    padding: const EdgeInsets.all(4),
-                  ),
-                  icon: const Icon(CupertinoIcons.question_circle, size: 18),
-                ),
-                _settingsButton(),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _panel == '聊天'
-                ? _conversation(mobile: false)
-                : _utilityPanel(),
-          ),
         ],
       ),
     );
@@ -777,13 +779,23 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
     bool keyboard = false,
     bool short = false,
   }) {
-    final stamp = (mobile, keyboard, short, _setupDismissed, Theme.of(context));
+    final stamp = (
+      mobile,
+      keyboard,
+      short,
+      _setupDismissed,
+      c.display.value,
+      Theme.of(context),
+    );
     if (_conversationStamp != stamp) {
       _conversationStamp = stamp;
       _conversationWidget = RoomSelector(
         listenable: c,
         select: () => (
           c.scope,
+          c.account?.id,
+          c.sessionVerified,
+          c.sessionExpired,
           c.loading,
           c.settings.demo,
           c.settings.model,
@@ -812,7 +824,36 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
         !c.loading && !c.settings.demo && c.settings.model.trim().isEmpty;
     return Column(
       children: [
-        if (needsSetup && (_setupDismissed || turns.isNotEmpty))
+        if (!mobile &&
+            !keyboard &&
+            !short &&
+            c.account != null &&
+            c.sessionVerified &&
+            !c.sessionExpired)
+          RoomGrowthLink(
+            key: ValueKey(c.scope),
+            controller: c,
+            open: () => _website('/growth'),
+          ),
+        if (!mobile && turns.isNotEmpty && !keyboard)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                TextButton.icon(
+                  onPressed: _history,
+                  icon: const SiteIcon('history', size: 15),
+                  label: const SiteText('查看对话历史'),
+                ),
+                TextButton.icon(
+                  onPressed: c.canSend ? _newConversation : null,
+                  icon: const SiteIcon('squarePen', size: 15),
+                  label: const SiteText('新建会话'),
+                ),
+              ],
+            ),
+          ),
+        if (needsSetup && !keyboard && (_setupDismissed || turns.isNotEmpty))
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
@@ -828,8 +869,10 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
         Expanded(
           child: needsSetup && !_setupDismissed && turns.isEmpty
               ? Padding(
-                  padding: const EdgeInsets.all(8),
+                  padding: EdgeInsets.zero,
                   child: RoomQuickSetup(
+                    inRoom: true,
+                    mobile: mobile,
                     controller: c,
                     onDiscover: _help,
                     onDismiss: () => setState(() => _setupDismissed = true),
@@ -920,7 +963,7 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
         if (!keyboard &&
             turns.isEmpty &&
             !c.generating &&
-            (c.settings.demo || c.settings.model.isNotEmpty))
+            c.display.value.quick)
           _suggestions(mobile),
         if (c.attachment != null)
           Padding(
@@ -946,7 +989,7 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
           ),
         Padding(
           key: const ValueKey('room-composer-slot'),
-          padding: EdgeInsets.symmetric(horizontal: mobile ? 12 : 0),
+          padding: EdgeInsets.symmetric(horizontal: mobile ? 16 : 0),
           child: RoomComposer(
             key: _composerKey,
             controller: c,
@@ -955,7 +998,7 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
             onTyping: _interaction.typing,
           ),
         ),
-        if (!mobile)
+        if (!mobile && !keyboard)
           RoomSelector(
             listenable: c,
             select: () =>
@@ -1038,87 +1081,8 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
     builder: (_) => _welcomeBody(mobile: mobile, short: short),
   );
 
-  Widget _welcomeBody({required bool mobile, required bool short}) {
-    final p = RoomStyle(context);
-    final shadows = mobile
-        ? const [Shadow(color: Color(0xff18132a), blurRadius: 8)]
-        : null;
-    return LayoutBuilder(
-      builder: (context, box) => Align(
-        alignment: mobile ? Alignment.bottomCenter : const Alignment(0, .2),
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(8, 8, 8, mobile ? 26 : 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!mobile) ...[
-                  Icon(CupertinoIcons.chat_bubble, size: 24, color: p.accent),
-                  const SizedBox(height: 18),
-                ],
-                SiteText(
-                  '这一刻，慢慢聊',
-                  style: TextStyle(
-                    fontFamily: RoomStyle.serif,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: mobile ? 1 : 2,
-                    color: mobile ? const Color(0xfff5f1fa) : p.ink,
-                    shadows: shadows,
-                  ),
-                ),
-                if (!short) ...[
-                  const SizedBox(height: 12),
-                  SiteText(
-                    '今天的小事、想说的话，都可以留在这里。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.8,
-                      color: mobile ? const Color(0xfff5f1fa) : p.muted,
-                      shadows: shadows,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                OutlinedButton.icon(
-                  onPressed: c.canSend ? () => c.send('', opener: true) : null,
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: mobile ? p.glass : p.surface,
-                    side: BorderSide(color: p.line),
-                    minimumSize: Size(0, mobile ? 44 : 30),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    foregroundColor: p.ink,
-                  ),
-                  icon: const Icon(CupertinoIcons.sparkles, size: 15),
-                  label: SiteText(
-                    '我先说',
-                    style: TextStyle(fontSize: mobile ? 13 : 10),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _help,
-                  child: const SiteText('第一次使用 / 发现功能'),
-                ),
-                if (!mobile && box.maxHeight > 370) ...[
-                  SizedBox(height: box.maxHeight * .19),
-                  Text(
-                    c.settings.demo
-                        ? '离线演示 · ${_ready.value ? 'Live2D 已就绪' : '角色预览'}'
-                        : _ready.value
-                        ? 'Live2D 已就绪'
-                        : '角色预览',
-                    style: TextStyle(fontSize: 10, color: p.muted),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
+  Widget _welcomeBody({required bool mobile, required bool short}) =>
+      RoomOpeningLines(controller: c, mobile: mobile, onDiscover: _help);
   Widget _suggestions(bool mobile) {
     final p = RoomStyle(context);
     return Padding(
@@ -1133,24 +1097,28 @@ class _RoomPageState extends State<RoomPage> with WidgetsBindingObserver {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (final text in ['今天过得怎么样？', '想和你聊聊天', '给我一点鼓励'])
+            for (final text in ['想去川床散步', '聊聊彩叶', '辉夜在做什么', '今天有点累'])
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: OutlinedButton(
                   onPressed: () {
-                    _composerKey.currentState?.fillDraft(text);
+                    _composerKey.currentState?.fillDraft(
+                      siteTranslate(context, text),
+                    );
                   },
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: mobile ? p.glass : Colors.transparent,
-                    foregroundColor: p.muted,
+                    backgroundColor: p.dark
+                        ? const Color(0xda131c32)
+                        : const Color(0xebffffff),
+                    foregroundColor: p.ink,
                     side: BorderSide(color: p.line),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: Size(0, mobile ? 36 : 28),
+                    minimumSize: Size(0, mobile ? 32 : 35),
                   ),
-                  child: Text(
+                  child: SiteText(
                     text,
-                    style: TextStyle(fontSize: mobile ? 11 : 10),
+                    style: TextStyle(fontSize: mobile ? 12 : 13),
                   ),
                 ),
               ),

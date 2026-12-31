@@ -21,10 +21,14 @@ moduleData('constants/room/yachiyoModelParameterRegistry.js');
 moduleData('services/room/live2dTrackingFrameMapper.js');
 // TTS_PRESETS spreads the one-click GPT-SoVITS defaults.
 moduleData('services/room/oneclickTts.mjs');
-const page = read('pages/RoomSettingsPage.vue');
-vm.runInContext(page.slice(page.indexOf('const LLM_PRESETS'), page.indexOf('const BEGINNER_LLM_PROVIDERS')), ctx);
-const chat = read('composables/room/useRoomChat.js');
-vm.runInContext(chat.slice(chat.indexOf('function roomProtocolPrompt()'),chat.indexOf('function applyRoomAct(')),ctx);
+function extract(file, begin, end) {
+  const source=read(file), start=source.indexOf(begin), stop=source.indexOf(end,start);
+  if(start<0||stop<0) throw new Error('Missing reference data in '+file);
+  vm.runInContext(source.slice(start,stop),ctx,{timeout:1000,filename:file});
+}
+extract('composables/room/settings/useChatModelSettings.js','const LLM_PRESETS','const BEGINNER_LLM_PROVIDERS');
+extract('composables/room/settings/useVoiceSettings.js','const MINIMAX_DEFAULT_VOICE_ID','const GPT_SOVITS_LANGUAGE_OPTIONS');
+extract('services/room/roomPersona.mjs','function roomProtocolPrompt()','export function roomCharacterName');
 ctx.fallbackRoomPersona = createRequire(import.meta.url)(path.join(root, 'shared/room-character.cjs')).corePrompt;
 const result = vm.runInContext('JSON.stringify({chatPersona:fallbackRoomPersona(),chatProtocol:roomProtocolPrompt(),llmPresets:LLM_PRESETS,aliyunPresets:ALIYUN_LLM_PRESETS,mimoPresets:MIMO_LLM_PRESETS,ttsPresets:TTS_PRESETS,knowledge:DEFAULT_ROOM_KNOWLEDGE_ENTRIES,knowledgeVersion:ROOM_KNOWLEDGE_VERSION,legacyKnowledge:LEGACY_ROOM_KNOWLEDGE_ENTRIES,previousKnowledgeIds:PREVIOUS_ROOM_KNOWLEDGE_IDS,previousKnowledgeVersion:PREVIOUS_ROOM_KNOWLEDGE_VERSION,previousKnowledgeOverrides:PREVIOUS_ROOM_KNOWLEDGE_OVERRIDES,music:MUSIC_TRACKS,live2d:roomLive2DManifest,expressions:YACHIYO_EXPRESSION_PRESETS.map(p=>({...p,cubism:mapTrackingFrameToYachiyoCubismParameters(p.vts)})),actions:exportedBehaviorActions})', ctx);
 const parsed = JSON.parse(result);

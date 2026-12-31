@@ -1,108 +1,108 @@
 [
   {
-    "tag_name": "v0.6.36-beta.1",
-    "html_url": "https://github.com/redchenk/tsukuyomi-space-app/releases/tag/v0.6.36-beta.1",
-    "published_at": "2026-11-16T11:35:08Z",
+    "tag_name": "v0.6.41-beta.1",
+    "html_url": "https://github.com/redchenk/tsukuyomi-space-app/releases/tag/v0.6.41-beta.1",
+    "published_at": "2026-12-10T05:58:39Z",
     "prerelease": true,
     "draft": false,
     "assets": [
       {
-        "name": "tsukuyomi-space-0.6.36-windows-x64-setup.exe",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-windows-x64-setup.exe",
-        "size": 275073971,
+        "name": "tsukuyomi-space-0.6.41-windows-x64-setup.exe",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-windows-x64-setup.exe",
+        "size": 270540056,
         "state": "uploaded",
-        "digest": "sha256:c9fa3b3caf31f47a669f5347fc8a959874d9e2d8e5f031ef9ce0133888257d32"
+        "digest": "sha256:bf975500a8f0b017cbec20fdb781e658934104581939163347ccf938de646386"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-windows-x64.zip",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-windows-x64.zip",
-        "size": 370630719,
+        "name": "tsukuyomi-space-0.6.41-windows-x64.zip",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-windows-x64.zip",
+        "size": 366163783,
         "state": "uploaded",
-        "digest": "sha256:88d0174f8de90956561a4fae0f7de9ae9d5e1e8f30f9d4abcedc125a79859af6"
+        "digest": "sha256:2414ec1d6300f01806ad0844f992b19ab62913e8cec4acdf94df825aa6b32da2"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-macos-universal.dmg",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-macos-universal.dmg",
-        "size": 558442035,
+        "name": "tsukuyomi-space-0.6.41-macos-universal.dmg",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-macos-universal.dmg",
+        "size": 553140284,
         "state": "uploaded",
-        "digest": "sha256:1fa54b9790a1fed467ed2e23faf2257ed33937cd1360729d8b13e14ca6989edf"
+        "digest": "sha256:60922090267db76d392e2d8d9f6c2d5c25f5e575ae32ae1fde6a91e4bbef4a47"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-android-arm64-v8a.apk",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-android-arm64-v8a.apk",
-        "size": 163616251,
+        "name": "tsukuyomi-space-0.6.41-android-arm64-v8a.apk",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-android-arm64-v8a.apk",
+        "size": 158993124,
         "state": "uploaded",
-        "digest": "sha256:28ddc348f3089a50b15a7d3a1d80ee4bafa335a7e1f8aed8e0487c5f1390ddde"
+        "digest": "sha256:7f72fb8e4210d666f7be317c6056143dca5930aa821272014621143f22bfd9c0"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-android-x86_64.apk",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-android-x86_64.apk",
-        "size": 168873755,
+        "name": "tsukuyomi-space-0.6.41-android-x86_64.apk",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-android-x86_64.apk",
+        "size": 164250632,
         "state": "uploaded",
-        "digest": "sha256:072227ca42fbb9dc149d8a762cdec41d6a595e21a6ca54a90bbd6494ce57000f"
+        "digest": "sha256:4910bab40819aac88aeaf1a083caac9878c3eccc1843b418f53abaedaf2c0164"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-linux-x64.deb",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-linux-x64.deb",
-        "size": 268033976,
+        "name": "tsukuyomi-space-0.6.41-linux-x64.deb",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-linux-x64.deb",
+        "size": 263434652,
         "state": "uploaded",
-        "digest": "sha256:c11f3e908acd290f14b5bd80cde6c8692c50eb08e3bfa04aeacb4dfe064fb354"
+        "digest": "sha256:1e07f90b086cd67f688ef88ed6c52204db738eb36a48c914dc464e6b692026e4"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-linux-x64.tar.gz",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-linux-x64.tar.gz",
-        "size": 326563592,
+        "name": "tsukuyomi-space-0.6.41-linux-x64.tar.gz",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-linux-x64.tar.gz",
+        "size": 322006116,
         "state": "uploaded",
-        "digest": "sha256:3ecf8a4ea5561aa6d4b4b0dff6e1251606b26d52700a564655f489c5de913110"
+        "digest": "sha256:d3fb658bca117abc1f9144a49b3ef3f667d1e73d0e09d9d309655352883792cb"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-ios-arm64-unsigned.ipa",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-ios-arm64-unsigned.ipa",
-        "size": 134479350,
+        "name": "tsukuyomi-space-0.6.41-ios-arm64-unsigned.ipa",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-ios-arm64-unsigned.ipa",
+        "size": 129633562,
         "state": "uploaded",
-        "digest": "sha256:544ca66ae53032ebcc6c2791c7934f90a908aa98bb2d0ba3d1f7d251b75221b2"
+        "digest": "sha256:80744ef767889b615a84176f6eb4c58b798887b8de320377cc6b17c144d50ce6"
       },
       {
         "name": "SHA256SUMS.txt",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/SHA256SUMS.txt",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/SHA256SUMS.txt",
         "size": 1031,
         "state": "uploaded",
-        "digest": "sha256:87bbe2208ec90124263d259cd745197ab951aeb3565c9201add962b68589e928"
+        "digest": "sha256:865fd09a4e30a4a4236e75773dde5de9ac320c5415fa563a1e7bf27f77999d28"
       },
       {
         "name": "THIRD_PARTY_NOTICES.md",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/THIRD_PARTY_NOTICES.md",
-        "size": 9122,
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/THIRD_PARTY_NOTICES.md",
+        "size": 8682,
         "state": "uploaded",
-        "digest": "sha256:882720e3e576f45c3a4bee69b9588118fdada99b669f90fe2a5cc06f0d6f095d"
+        "digest": "sha256:100384b8d9ae714acfb5fa9f21f8a43bbd60caa517857045cca1ee4679271335"
       },
       {
         "name": "INSTALL.md",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/INSTALL.md",
-        "size": 19142,
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/INSTALL.md",
+        "size": 18982,
         "state": "uploaded",
-        "digest": "sha256:7d96e9745e226750f2635cd56704e9a43f7abce54080d3605001c10cb1c612c2"
+        "digest": "sha256:b7282a86406d60867e29d45566c0957819e37ada0379c9b2fd59af5c6bbf2003"
       },
       {
-        "name": "tsukuyomi-space-0.6.36-43-ohos-arm64-unsigned.hap",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/tsukuyomi-space-0.6.36-43-ohos-arm64-unsigned.hap",
-        "size": 160537514,
+        "name": "tsukuyomi-space-0.6.41-48-ohos-arm64-unsigned.hap",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-48-ohos-arm64-unsigned.hap",
+        "size": 150738356,
         "state": "uploaded",
-        "digest": "sha256:43f7b6d6a5dd64dea997b7e401183adb340c6e8646af6f36f7ca9574e3731a02"
+        "digest": "sha256:2a00039b204fd3e2169ce2b0c992c03e70621209d268d0fefc10b8ac21767a01"
       },
       {
         "name": "OHOS-INSTALL.md",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/OHOS-INSTALL.md",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/OHOS-INSTALL.md",
         "size": 1845,
         "state": "uploaded",
-        "digest": "sha256:e1b384c8a232615dd09db1ed7b1bc812ca683f56b9f99435498697eb2736b4ba"
+        "digest": "sha256:37fa66bd92ecc59dd35af3e31a943d4ad92266fd48ee6f7170b8c914c5d88235"
       },
       {
         "name": "OHOS-SHA256SUMS.txt",
-        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.36-beta.1/OHOS-SHA256SUMS.txt",
+        "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/OHOS-SHA256SUMS.txt",
         "size": 379,
         "state": "uploaded",
-        "digest": "sha256:d3ae757bd5ff48869459be716969375170cf9f578935bc986a340947128c7f41"
+        "digest": "sha256:4b224500f45a5a499eca7df7663d07b717dfc8bff24e0c1fdbf7e24b3b449320"
       }
     ]
   }

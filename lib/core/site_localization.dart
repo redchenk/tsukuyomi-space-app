@@ -9,6 +9,10 @@ final _sourceKeys = <String, String>{
   for (final messages in [
     ...nativeSiteMessages.values,
     ...nativeSiteSupplementalMessages.values,
+    // Chinese is the source language. A translation such as Japanese 分
+    // (minutes) must not override the Chinese score unit 分 (points).
+    nativeSiteMessages['zh']!,
+    nativeSiteSupplementalMessages['zh']!,
   ])
     for (final entry in messages.entries) entry.value: entry.key,
 };

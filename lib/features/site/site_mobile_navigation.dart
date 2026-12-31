@@ -1,6 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'appearance_picker.dart';
+import '../../core/app_theme_controller.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../core/season_theme.dart';
@@ -9,7 +14,7 @@ import '../room/room_style.dart';
 import '../room/room_controller.dart';
 import 'site_desktop_navigation.dart';
 import 'site_icon.dart';
-import 'site_search.dart';
+import 'edition_widgets.dart';
 import 'site_seasonal_surface.dart';
 
 /// A single bottom-anchored surface shared by the mobile explore/account flows.
@@ -69,14 +74,21 @@ const _primary = [
 ];
 const _groups = {
   '阅读与发现': [
-    ('/wiki', '百科', 'crown'),
+    ('/picks', '月下精选', 'sparkles'),
+    ('/wiki', '百科', 'book'),
     ('/gallery', '图库', 'image'),
     ('/game', '游戏中心', 'gamepad'),
     ('/drift', '星海来信', 'mail'),
   ],
   '创作与游玩': [('/stage', '主舞台', 'book'), ('/pixel', '像素画', 'palette')],
   '更多空间': [
+    ('/pages', '全部页面', 'grid'),
+    ('/about', '关于月读', 'info'),
+    ('/online', '正式站服务', 'cloud'),
     ('/', '重看开场', 'play'),
+    ('guide', '八千代使用向导', 'helpCircle'),
+    ('music', '全站音乐', 'music'),
+    ('/payments', '支付中心', 'creditCard'),
     ('/download', '下载', 'download'),
     ('/app/update', '应用更新', 'download'),
     ('/agent-os', 'Agent OS', 'bot'),
@@ -313,6 +325,7 @@ class _SiteMobileNavigationState extends State<SiteMobileNavigation> {
                     in authed
                         ? [
                             ('/user', '用户中心', 'user'),
+                            ('/mine', '我的月读', 'bookmark'),
                             ('/growth', '月契成长', 'sparkles'),
                             ('/notifications', '站内信', 'bell'),
                             ('/attachments', '附件库', 'image'),
@@ -347,16 +360,19 @@ class _SiteMobileNavigationState extends State<SiteMobileNavigation> {
                 if (authed) entry(('logout', '退出', 'arrowLeft')),
               ],
               Divider(height: 24, color: p.line),
+              const AppearancePicker(),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 alignment: WrapAlignment.spaceBetween,
                 children: [
-                  TextButton.icon(
-                    onPressed: () => widget.onPreference?.call('theme'),
-                    icon: SiteIcon(p.dark ? 'sun' : 'moon', size: 18),
-                    label: SiteText(p.dark ? '浅色' : '深色'),
-                  ),
+                  if (AppThemeScope.maybeOf(context) == null)
+                    TextButton.icon(
+                      onPressed: () => widget.onPreference?.call('theme'),
+                      icon: SiteIcon(p.dark ? 'sun' : 'moon', size: 18),
+                      label: SiteText(p.dark ? '浅色' : '深色'),
+                    ),
                   TextButton.icon(
                     onPressed: () => widget.onPreference?.call(
                       SiteLocaleScope.maybeOf(context)?.language == 'zh'
@@ -408,7 +424,8 @@ class _SeasonChoices extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final entry in const {
+              for (final entry in {
+                if (season.campaign) 'new-year': '元旦',
                 'auto': '自动',
                 'spring': '春',
                 'summer': '夏',
@@ -435,6 +452,100 @@ class _SeasonChoices extends StatelessWidget {
   }
 }
 
+/// Mirrors the shell's reading behaviour, including scroll-to-anchor jumps.
+/// Only the page viewport may move the dock. Nested menus and carousels do not.
+class SiteDockViewport extends StatefulWidget {
+  const SiteDockViewport({super.key, required this.child, this.dock});
+  final Widget child;
+  final Widget? dock;
+  @override
+  State<SiteDockViewport> createState() => _SiteDockViewportState();
+}
+
+class _SiteDockViewportState extends State<SiteDockViewport> {
+  Timer? _settled;
+  bool _hidden = false;
+  bool _focused = false;
+  double _lastY = 0;
+  @override
+  void didUpdateWidget(SiteDockViewport old) {
+    super.didUpdateWidget(old);
+    if (widget.dock == null ||
+        old.dock == null ||
+        widget.dock?.key != old.dock?.key) {
+      _settled?.cancel();
+      _hidden = false;
+      _focused = false;
+      _lastY = 0;
+    }
+  }
+
+  void _show() {
+    _settled?.cancel();
+    if (mounted && _hidden) setState(() => _hidden = false);
+  }
+
+  bool _onScroll(ScrollUpdateNotification message) {
+    if (widget.dock == null ||
+        message.depth != 0 ||
+        message.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final y = message.metrics.pixels;
+    final delta = y - _lastY;
+    if (delta.abs() > 10 || y < 80) {
+      _lastY = y;
+      final hide = delta > 0 && y > 120 && !_focused;
+      if (hide != _hidden) setState(() => _hidden = hide);
+    }
+    _settled?.cancel();
+    if (_hidden) _settled = Timer(const Duration(milliseconds: 650), _show);
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _settled?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onScroll,
+        child: widget.child,
+      ),
+      if (widget.dock != null)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Focus(
+            canRequestFocus: false,
+            onFocusChange: (value) {
+              _focused = value;
+              if (value) _show();
+            },
+            child: IgnorePointer(
+              ignoring: _hidden,
+              child: AnimatedSlide(
+                key: const Key('site-dock-slide'),
+                offset: _hidden ? const Offset(0, 1) : Offset.zero,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: widget.dock,
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
 class SiteMobileDock extends StatelessWidget {
   const SiteMobileDock({
     super.key,
@@ -451,98 +562,82 @@ class SiteMobileDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = RoomStyle(context);
-    Future<void> more() async {
-      final selected = await showSiteMobilePanel<String>(
-        context,
-        builder: (ctx) => ListenableBuilder(
-          listenable: controller,
-          builder: (_, _) => SiteMobileNavigation(
-            onSelected: (v) => Navigator.pop(ctx, v),
-            currentPath: path,
-            onPreference: (value) {
-              if (value == 'theme') {
-                onTheme?.call();
-              } else if (value.startsWith('language:')) {
-                SiteLocaleScope.maybeOf(context)
-                    ?.setLanguage(value.substring(9));
-              }
-            },
-            username: controller.sessionExpired
-                ? null
-                : controller.account?.displayName,
-            administrator:
-                !controller.sessionExpired &&
-                {'admin', 'super_admin'}.contains(controller.account?.role),
-          ),
+    return Material(
+      color: p.surface,
+      child: Container(
+        height: 62,
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: p.line)),
         ),
-      );
-      if (!context.mounted || selected == null) return;
-      if (selected == 'search') {
-        await showSiteSearch(context, controller, onGo);
-      } else {
-        onGo(selected);
-      }
-    }
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Material(
-          color: p.surface,
-          elevation: 6,
-          borderRadius: BorderRadius.circular(22),
-          child: Padding(
-            padding: const EdgeInsets.all(5),
-            child: Row(
-              children: [
-                for (final item in [..._primary, ('/more', '更多', 'menu')])
-                  Expanded(
-                    child: Semantics(
-                      selected: path == item.$1,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in const [
+              ('/hub', 'home', ('大厅', 'Home', 'ホーム')),
+              ('/stage', 'book', ('主舞台', 'Stage', '舞台')),
+              ('/plaza', 'message', ('广场', 'Plaza', '広場')),
+              ('/gallery', 'image', ('画廊', 'Gallery', '画廊')),
+              ('/wiki', 'book', ('百科', 'Wiki', '百科')),
+            ])
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final active = primarySiteActive(path, item.$1);
+                    final color = active && p.palette.newYear
+                        ? p.accent
+                        : active
+                        ? p.ink
+                        : p.muted;
+                    return Semantics(
+                      selected: active,
+                      button: true,
                       child: InkWell(
                         key: ValueKey('dock-${item.$1}'),
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: item.$1 == '/more' ? more : () => onGo(item.$1),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 56),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            border: path == item.$1
-                                ? Border.all(color: p.accent)
-                                : null,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SiteIcon(
-                                item.$3,
-                                size: 18,
-                                color: path == item.$1 ? p.accent : p.ink,
-                              ),
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  item.$1 == '/chatroom'
-                                      ? primarySiteLabel(context, (
-                                          '/chatroom',
-                                          '聊天室',
-                                          'Chat',
-                                          'チャット',
-                                        ))
-                                      : siteTranslate(context, item.$2),
-                                  style: TextStyle(fontSize: 12, color: p.ink),
+                        onTap: () => onGo(item.$1),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (active)
+                              Positioned(
+                                top: 0,
+                                width: 32,
+                                height: 3,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: p.palette.rainbow,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
                                 ),
                               ),
-                            ],
-                          ),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SiteIcon(item.$2, size: 19, color: color),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    editionText(context, item.$3),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: color,
+                                      fontWeight: active
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+                    );
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );

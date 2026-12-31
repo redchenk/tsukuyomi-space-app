@@ -43,6 +43,29 @@ void main() {
       expect(messages.values.every((value) => value.isNotEmpty), isTrue);
     }
     expect(siteMessage('en', 'stage'), 'Main Stage');
+    expect(
+      siteMessage(
+        'en',
+        'nativeProfileJoinedAt',
+        params: {'date': '2026/12/31'},
+      ),
+      'Joined 2026/12/31',
+    );
+    for (final lang in ['zh', 'en', 'ja']) {
+      for (final key in [
+        'daily_chatroom',
+        'daily_drift_prompt',
+        'daily_article_engage',
+        'daily_stage_visit',
+      ]) {
+        for (final prefix in ['growth.tasks', 'growth.events']) {
+          expect(
+            nativeSiteSupplementalMessages[lang]!['$prefix.$key'],
+            isNotEmpty,
+          );
+        }
+      }
+    }
     expect(siteMessage('ja', 'editorTitle'), '記事エディター');
     expect(siteMessage('en', '__missing__', fallback: 'Fallback'), 'Fallback');
   });
@@ -179,6 +202,8 @@ void main() {
                   ),
                   SiteText('主舞台', translate: false),
                   SiteText('Editor', translationKey: 'editorTitle'),
+                  SiteText('分'),
+                  SiteText('分钟'),
                 ],
               ),
             ),
@@ -186,11 +211,15 @@ void main() {
         ),
       );
       expect(find.text('主舞台'), findsNWidgets(2));
+      expect(find.text('分'), findsOneWidget);
+      expect(find.text('分钟'), findsOneWidget);
       await locale.setLanguage('en');
       await tester.pumpAndSettle();
       expect(find.text('Main Stage'), findsOneWidget);
       expect(find.text('主舞台'), findsOneWidget);
       expect(find.text('Article editor'), findsOneWidget);
+      expect(find.text('points'), findsOneWidget);
+      expect(find.text('min'), findsOneWidget);
       final text = tester.widget<Text>(find.text('Main Stage'));
       expect(text.overflow, TextOverflow.ellipsis);
       expect(text.textAlign, TextAlign.center);

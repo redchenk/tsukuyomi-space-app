@@ -62,6 +62,7 @@ void main() {
         );
         addTearDown(room.dispose);
         await room.initialize();
+        await room.display.update({'skipIntro': true});
         room.turns = List.generate(
           100,
           (i) => ChatTurn(
@@ -138,6 +139,7 @@ void main() {
       );
       addTearDown(room.dispose);
       await room.initialize();
+      await room.display.update({'skipIntro': true});
       room.turns = List.generate(
         100,
         (i) => ChatTurn(

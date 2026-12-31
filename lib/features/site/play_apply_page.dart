@@ -9,6 +9,9 @@ import '../../core/site_client.dart';
 import '../../core/site_localization.dart';
 import '../room/room_controller.dart';
 import 'native_site_shell.dart';
+import '../../core/site_theme.dart';
+import 'edition_widgets.dart';
+import 'site_icon.dart';
 import 'site_widgets.dart';
 
 class PlayApplyPage extends StatefulWidget {
@@ -122,7 +125,9 @@ class _PlayApplyState extends State<PlayApplyPage> {
       }
       if (mounted && run == revision) {
         setState(() => received = true);
-        jump('apply');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) jump('apply');
+        });
       }
     } catch (e) {
       if (mounted && run == revision) setState(() => error = '$e');
@@ -168,25 +173,61 @@ class _PlayApplyState extends State<PlayApplyPage> {
       bool mail = false,
     }) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: TextFormField(
-        controller: controller,
-        enabled: !busy,
-        maxLength: max,
-        keyboardType: mail ? TextInputType.emailAddress : TextInputType.text,
-        autocorrect: !mail,
-        autofillHints: mail ? const [AutofillHints.email] : null,
-        decoration: InputDecoration(
-          labelText: t(label),
-          hintText: mail ? 'you@gmail.com' : null,
-          counterText: '',
-        ),
-        validator: mail
-            ? (s) =>
-                  RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                      .hasMatch((s ?? '').trim())
-                  ? null
-                  : t('emailHelp')
-            : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text(
+                t(label),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              SiteText(
+                mail ? '必填' : '选填',
+                style: TextStyle(
+                  color: SitePalette.of(context).muted,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          TextFormField(
+            controller: controller,
+            enabled: !busy,
+            maxLength: max,
+            keyboardType: mail
+                ? TextInputType.emailAddress
+                : TextInputType.text,
+            autocorrect: !mail,
+            autofillHints: mail ? const [AutofillHints.email] : null,
+            decoration: InputDecoration(
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                vertical: 14,
+                horizontal: 14,
+              ),
+              hintText: mail
+                  ? 'you@gmail.com'
+                  : label == 'device'
+                  ? siteTranslate(context, '例如 Redmi K90')
+                  : 'Android 16',
+              counterText: '',
+            ),
+            validator: mail
+                ? (s) =>
+                      RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                          .hasMatch((s ?? '').trim())
+                      ? null
+                      : t('emailHelp')
+                : null,
+          ),
+        ],
       ),
     );
     void feedback() {
@@ -207,94 +248,206 @@ class _PlayApplyState extends State<PlayApplyPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SitePageHero(
-            title: t('title'),
-            kicker: t('eyebrow'),
-            subtitle: t('intro'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => widget.onGo('/download'),
+              icon: const SiteIcon('arrowLeft', size: 16),
+              label: const SiteText('返回下载页'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const EditionHeading('封闭测试', 'GOOGLE PLAY ANDROID'),
+          LayoutBuilder(
+            builder: (ctx, box) {
+              final p = SitePalette.of(context);
+              final info = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SiteText(
+                    '一起打磨八千代的日常对话',
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: box.maxWidth < 720 ? 19 : 28,
+                      height: 1.45,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  for (final (i, line) in (d['guideLines'] as List).indexed)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '0${i + 1}',
+                            style: TextStyle(
+                              fontSize: 21,
+                              height: 1.3,
+                              fontWeight: FontWeight.w600,
+                              color: p.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Text(
+                              '$line',
+                              style: TextStyle(
+                                fontSize: 15,
+                                height: 1.75,
+                                color: p.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(15),
+                      color: p.soft,
+                    ),
+                    padding: const EdgeInsets.all(15),
+                    child: Row(
+                      children: [
+                        SiteIcon('info', size: 16, color: p.muted),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SiteText(
+                            '直接下载 APK 不会加入 Google Play 封闭测试。',
+                            style: TextStyle(fontSize: 13, color: p.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+              final registration = NativeSiteSection(
+                key: sections['apply'],
+                title: t(received ? 'receiptTitle' : 'formTitle'),
+                subtitle: received ? t('receipt') : '',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (received) ...[
+                      SelectableText(email.text.trim()),
+                      Text(t('receiptInfo')),
+                      Text(t('receiptWait')),
+                      action('receiptNext', () => jump('guide')),
+                    ] else if (config['registrationOpen'] == true)
+                      Form(
+                        key: form,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            field(email, 'email', 254, mail: true),
+                            Text(
+                              t('emailHelp'),
+                              style: TextStyle(
+                                color: p.muted,
+                                fontSize: 12,
+                                height: 1.75,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            LayoutBuilder(
+                              builder: (_, box) {
+                                final model = field(device, 'device', 80),
+                                    os = field(version, 'version', 40);
+                                return box.maxWidth < 385
+                                    ? Column(children: [model, os])
+                                    : Row(
+                                        children: [
+                                          Expanded(flex: 6, child: model),
+                                          const SizedBox(width: 14),
+                                          Expanded(flex: 5, child: os),
+                                        ],
+                                      );
+                              },
+                            ),
+                            CheckboxListTile(
+                              value: eligible,
+                              onChanged: busy
+                                  ? null
+                                  : (v) => setState(() => eligible = v == true),
+                              title: Text(t('eligible')),
+                            ),
+                            CheckboxListTile(
+                              value: consent,
+                              onChanged: busy
+                                  ? null
+                                  : (v) => setState(() => consent = v == true),
+                              title: Text(
+                                [
+                                  t('consent'),
+                                  t('dataUse'),
+                                  t('and'),
+                                  t('privacy'),
+                                  t('dot'),
+                                ].join(' '),
+                              ),
+                            ),
+                            Wrap(
+                              children: [
+                                action('dataUse', () => jump('dataUse')),
+                                action(
+                                  'privacy',
+                                  () => widget.onGo('/privacy'),
+                                ),
+                              ],
+                            ),
+                            FilledButton(
+                              onPressed: !eligible || !consent || busy
+                                  ? null
+                                  : submit,
+                              child: Text(t(busy ? 'submitting' : 'submit')),
+                            ),
+                            TextButton(
+                              onPressed: () => jump('guide'),
+                              child: const SiteText('我已收到邀请'),
+                            ),
+                            Text(t('noSecrets')),
+                          ],
+                        ),
+                      )
+                    else if (config.isNotEmpty)
+                      Text(t('closed')),
+                    if (busy) const LinearProgressIndicator(),
+                    if (error.isNotEmpty) ...[
+                      Text(error),
+                      if (config.isEmpty) action('retry', load),
+                    ],
+                  ],
+                ),
+              );
+              if (box.maxWidth < 735 ||
+                  MediaQuery.textScalerOf(ctx).scale(14) > 19) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [info, const SizedBox(height: 18), registration],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: info),
+                  const SizedBox(width: 40),
+                  Expanded(child: registration),
+                ],
+              );
+            },
           ),
           Wrap(
-            spacing: 6,
-            children: [
-              for (final tag in ['android', 'days', 'honest'])
-                Chip(label: Text(t(tag))),
-            ],
-          ),
-          Wrap(
+            spacing: 14,
             children: [
               for (final key in ['apply', 'guide', 'testing', 'faq'])
                 action(key, () => jump(key)),
             ],
           ),
-          NativeSiteSection(
-            key: sections['apply'],
-            title: t(received ? 'receiptTitle' : 'formTitle'),
-            subtitle: t(received ? 'receipt' : 'formIntro'),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (received) ...[
-                  SelectableText(email.text.trim()),
-                  Text(t('receiptInfo')),
-                  Text(t('receiptWait')),
-                  action('receiptNext', () => jump('guide')),
-                ] else if (config['registrationOpen'] == true)
-                  Form(
-                    key: form,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        field(email, 'email', 254, mail: true),
-                        Text(t('emailHelp')),
-                        field(device, 'device', 80),
-                        field(version, 'version', 40),
-                        CheckboxListTile(
-                          value: eligible,
-                          onChanged: busy
-                              ? null
-                              : (v) => setState(() => eligible = v == true),
-                          title: Text(t('eligible')),
-                        ),
-                        CheckboxListTile(
-                          value: consent,
-                          onChanged: busy
-                              ? null
-                              : (v) => setState(() => consent = v == true),
-                          title: Text(
-                            [
-                              t('consent'),
-                              t('dataUse'),
-                              t('and'),
-                              t('privacy'),
-                              t('dot'),
-                            ].join(' '),
-                          ),
-                        ),
-                        Wrap(
-                          children: [
-                            action('dataUse', () => jump('dataUse')),
-                            action('privacy', () => widget.onGo('/privacy')),
-                          ],
-                        ),
-                        FilledButton(
-                          onPressed: !eligible || !consent || busy
-                              ? null
-                              : submit,
-                          child: Text(t(busy ? 'submitting' : 'submit')),
-                        ),
-                        Text(t('noSecrets')),
-                      ],
-                    ),
-                  )
-                else if (config.isNotEmpty)
-                  Text(t('closed')),
-                if (busy) const LinearProgressIndicator(),
-                if (error.isNotEmpty) ...[
-                  Text(error),
-                  if (config.isEmpty) action('retry', load),
-                ],
-              ],
-            ),
-          ),
+          const SizedBox(height: 24),
           NativeSiteSection(
             key: sections['guide'],
             title: t('guideTitle'),
@@ -305,8 +458,11 @@ class _PlayApplyState extends State<PlayApplyPage> {
                 Text(t('internal')),
                 for (final step in d['steps'] as List? ?? [])
                   ListTile(title: Text(step[0]), subtitle: Text(step[1])),
-                if (Uri.tryParse(textOf(config, 'joinUrl'))?.host ==
-                    'play.google.com')
+                if (Uri.tryParse(textOf(config, 'joinUrl')) case Uri(
+                  scheme: 'https',
+                  host: 'play.google.com',
+                  userInfo: '',
+                ))
                   action('join', () => widget.onGo(config['joinUrl'])),
                 Text(t('requirements')),
                 action(

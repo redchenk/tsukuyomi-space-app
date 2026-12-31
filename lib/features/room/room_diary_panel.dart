@@ -1,8 +1,6 @@
 import '../../core/site_localization.dart';
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -57,13 +55,7 @@ class _RoomDiaryPanelState extends State<RoomDiaryPanel> {
   }
 
   Future<void> _export() async {
-    final now = DateTime.now();
-    final ok = await exportRoomFile(
-      context,
-      Uint8List.fromList(utf8.encode(archive.exportText())),
-      'tsukuyomi-diary-${now.year}${now.month}${now.day}.json',
-      'application/json',
-    );
+    final ok = await exportDiaryArchive(context, archive.exportText());
     if (mounted) setState(() => notice = ok ? '存档已导出' : '已取消导出');
   }
 

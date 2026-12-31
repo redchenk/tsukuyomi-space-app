@@ -11,6 +11,7 @@ import '../../core/models.dart';
 import '../../core/site_client.dart';
 import '../../core/site_repository.dart';
 import '../room/room_controller.dart';
+import 'edition_session.dart';
 
 const attachmentMimeTypes = {
   'jpg': 'image/jpeg',
@@ -120,14 +121,16 @@ class NativeAssetService {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    final owner = scope;
+    final owner = scope, session = EditionSession(controller);
     final result = await repository.api.request(
       controller.settings.siteUrl,
       method,
       path,
       body,
     );
-    if (owner != scope) throw const ApiFailure('账号已切换，请重试', status: 409);
+    if (!session.current || owner != scope) {
+      throw const ApiFailure('账号已切换，请重试', status: 409);
+    }
     return result;
   }
 
@@ -207,7 +210,8 @@ class NativeAssetService {
     Future<void> Function(Duration duration)? sleep,
   }) async {
     if (file.size <= 0) throw const ApiFailure('文件内容为空');
-    if (file.size > maxAttachmentBytes) {
+    if (file.size > maxAttachmentBytes &&
+        controller.account?.isAdministrator != true) {
       throw const ApiFailure('单个文件不能超过 100 MB', status: 413);
     }
     if (file.mime.isEmpty) {
@@ -216,10 +220,14 @@ class NativeAssetService {
     if (controller.account == null || controller.sessionExpired) {
       throw const ApiFailure('请先登录后上传附件', status: 401);
     }
-    final cancel = cancellation ?? AssetUploadCancellation(), owner = scope;
+    final cancel = cancellation ?? AssetUploadCancellation(),
+        owner = scope,
+        session = EditionSession(controller);
     void check() {
       cancel.check();
-      if (owner != scope) throw const ApiFailure('账号已切换，请重试', status: 409);
+      if (!session.current || owner != scope) {
+        throw const ApiFailure('账号已切换，请重试', status: 409);
+      }
     }
 
     Future<void> wait(Duration duration) async {
@@ -402,7 +410,18 @@ String _uuid() {
 
 String nativeAssetName(Map asset) {
   final metadata = asset['metadata'] is Map ? asset['metadata'] as Map : {};
-  return '${metadata['title'] ?? metadata['fileName'] ?? metadata['alt'] ?? asset['storage_key']?.toString().split('/').last ?? asset['id'] ?? '附件'}';
+  return [
+            metadata['title'],
+            metadata['fileName'],
+            metadata['alt'],
+            asset['storage_key']?.toString().split('/').last,
+            asset['original_name'],
+            asset['id'],
+          ]
+          .where((v) => v != null && '$v'.trim().isNotEmpty)
+          .firstOrNull
+          ?.toString() ??
+      '附件';
 }
 
 String nativeAssetUrl(
@@ -410,15 +429,25 @@ String nativeAssetUrl(
   bool markdown = false,
   bool preview = false,
 }) =>
-    '${(markdown
-            ? asset['markdown_url']
-            : preview
-            ? asset['preview_url']
-            : null) ?? asset['access_url'] ?? asset['display_url'] ?? asset['url'] ?? ''}';
+    [
+          if (markdown)
+            asset['markdown_url']
+          else ...[
+            if (preview) asset['preview_url'],
+            asset['access_url'],
+          ],
+          asset['display_url'],
+          asset['url'],
+        ]
+        .whereType<String>()
+        .where((value) => value.trim().isNotEmpty)
+        .firstOrNull ??
+    '';
 
 String nativeAssetMarkdown(Map asset) {
   final metadata = asset['metadata'] is Map ? asset['metadata'] as Map : {};
-  final name = '${metadata['alt'] ?? nativeAssetName(asset)}'.replaceAll(
+  final alt = '${metadata['alt'] ?? ''}';
+  final name = (alt.isEmpty ? nativeAssetName(asset) : alt).replaceAll(
     RegExp(r'[\]\r\n]'),
     ' ',
   );

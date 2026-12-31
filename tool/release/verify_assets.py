@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def expected_assets(root=ROOT):
     result = {}
-    for directory in ("images", "game", "site"):
+    for directory in ("images", "game", "site", "edition"):
         source = root / "assets" / directory
         if not source.is_dir():
             raise ValueError(f"Missing {source}")
@@ -67,7 +67,7 @@ def verify(target, root=ROOT):
     finally:
         if archive:
             archive.close()
-    print(f"PASS {target}: {len(expected)} exact site/game/model assets and both compiled shaders")
+    print(f"PASS {target}: {len(expected)} exact site/edition/game/model assets and both compiled shaders")
 
 
 if __name__ == "__main__":

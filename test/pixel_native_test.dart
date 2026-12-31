@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:image/image.dart' as im;
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -15,7 +20,7 @@ import 'support/fakes.dart';
 
 class PixelApi extends FakeSite implements SiteDataService {
   final calls = <(String, String, Map<String, dynamic>?)>[];
-  Completer<Map<String, dynamic>>? pending;
+  Completer<Map<String, dynamic>>? pending, pendingEdit;
   Map<String, dynamic> artwork = {
     ...PixelDocument().snapshot.toJson(),
     'id': 'a',
@@ -33,6 +38,9 @@ class PixelApi extends FakeSite implements SiteDataService {
     Map<String, dynamic>? body,
   ]) async {
     calls.add((method, path, body));
+    if (pendingEdit != null && path.startsWith('/api/pixel-art/manage/')) {
+      return pendingEdit!.future;
+    }
     if (pending != null && method == 'POST') return pending!.future;
     if (method == 'GET' &&
         (path.contains('/gallery?') || path.contains('/manage?'))) {
@@ -57,7 +65,177 @@ class PixelApi extends FakeSite implements SiteDataService {
   }
 }
 
+class _FailDraft extends MemoryStorage {
+  bool fail = true;
+  @override
+  Future<void> saveDraft(String scope, String value) async {
+    if (fail && scope.startsWith('pixel-draft:')) {
+      throw const ApiFailure('out of space');
+    }
+    await super.saveDraft(scope, value);
+  }
+}
+
 void main() {
+  Future<RoomController> controller(
+    MemoryStorage storage,
+    PixelApi api, {
+    bool signed = false,
+  }) async {
+    final c = RoomController(
+      storage: storage,
+      chat: FakeChat(),
+      site: api,
+      voice: SilentVoice(),
+    );
+    await c.initialize();
+    if (signed) c.account = const Account('alice', 'alice');
+    addTearDown(c.dispose);
+    return c;
+  }
+
+  test('all example cells come from the 192x108 website PNG and viewing it leaves no draft', () async {
+    final storage = MemoryStorage();
+    final c = await controller(storage, PixelApi());
+    final session = PixelSession(c);
+    await session.initialize('/pixel');
+    final doc = session.document;
+    expect(session.initialArt, isTrue);
+    expect(session.title, '月光小屋');
+    expect(doc.paintedCount, 192 * 108);
+    expect(doc.canUndo, isFalse);
+    final original = im.decodePng(
+      File('assets/edition/pixel/moon-house.png').readAsBytesSync(),
+    )!;
+    expect((doc.width, doc.height), (original.width, original.height));
+    final colors = doc.palette
+        .map((v) => int.parse(v.substring(1), radix: 16))
+        .toList();
+    for (final cell in original) {
+      final rgb = cell.r.toInt() << 16 | cell.g.toInt() << 8 | cell.b.toInt();
+      if (colors[doc.pixels[cell.y * doc.width + cell.x]] != rgb) {
+        fail('Wrong color at ${cell.x} ${cell.y}');
+      }
+    }
+    doc.chooseColor(7);
+    doc.configureBrush(size: 6);
+    session.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(storage.drafts.containsKey(session.draftKey), isFalse);
+  });
+  test('intentional blank and explicit example save survive reopen, previews do not displace local drafts', () async {
+    final storage = MemoryStorage();
+    final c = await controller(storage, PixelApi());
+    final first = PixelSession(c);
+    await first.initialize('/pixel');
+    first.newCanvas(64, 36);
+    expect(first.document.palette, pixelPresetPalette);
+    expect(first.document.canUndo, isTrue);
+    expect(first.title, isEmpty);
+    await first.saveDraft(explicit: false);
+    first.dispose();
+    final next = PixelSession(c);
+    await next.initialize('/pixel');
+    expect(next.initialArt, isFalse);
+    expect(next.document.width, 64);
+    expect(next.document.paintedCount, 0);
+    next.example();
+    await next.saveDraft();
+    next.dispose();
+    final restored = PixelSession(c);
+    addTearDown(restored.dispose);
+    await restored.initialize('/pixel');
+    expect(restored.title, '月光小屋');
+    expect(restored.document.paintedCount, 192 * 108);
+    expect(restored.initialArt, isFalse);
+  });
+  test('only a verified edit fetch may update a post, including when legacy drafts name an id', () async {
+    final storage = MemoryStorage(), api = PixelApi();
+    final c = await controller(storage, api, signed: true);
+    final edit = PixelSession(c);
+    await edit.initialize('/pixel?edit=a');
+    expect(edit.editingId, 'a');
+    expect(edit.title, '月');
+    edit.dispose();
+    final raw =
+        jsonDecode(storage.drafts[edit.draftKey]!) as Map<String, dynamic>;
+    storage.drafts[edit.draftKey] = jsonEncode({...raw, 'editingId': 'a'});
+    final restored = PixelSession(c);
+    addTearDown(restored.dispose);
+    await restored.initialize('/pixel');
+    expect(restored.editingId, isNull);
+    restored.document.beginStroke(0, 0);
+    restored.document.endStroke();
+    expect(await restored.publish(), isTrue);
+    expect(api.calls.last.$1, 'POST');
+  });
+  test(
+    'a delayed edit and a delayed publish never discard the current drawing',
+    () async {
+      final api = PixelApi()..pendingEdit = Completer();
+      final c = await controller(MemoryStorage(), api, signed: true);
+      final s = PixelSession(c);
+      addTearDown(s.dispose);
+      final loading = s.initialize('/pixel?edit=a');
+      s.newCanvas(32, 18);
+      s.document.beginStroke(2, 2);
+      s.document.endStroke();
+      s.updateDetails('新画', '第一版');
+      api.pendingEdit!.complete({'data': api.artwork});
+      await loading;
+      expect(s.editingId, isNull);
+      expect(s.document.width, 32);
+      api.pending = Completer();
+      final sending = s.publish();
+      s.updateDetails('新画修订', '第二版');
+      api.pending!.complete({'data': api.artwork});
+      expect(await sending, isTrue);
+      expect(s.title, '新画修订');
+      expect(s.description, '第二版');
+      expect(s.unsaved, isTrue);
+    },
+  );
+  test(
+    'signing in to post the guest canvas preserves a different account draft',
+    () async {
+      final storage = MemoryStorage(), api = PixelApi();
+      final c = await controller(storage, api);
+      final s = PixelSession(c);
+      addTearDown(s.dispose);
+      await s.initialize('/pixel');
+      final guest = s.draftKey,
+          account = guest.replaceFirst(RegExp(r'guest$'), 'alice');
+      storage.drafts[account] = 'untouched';
+      s.newCanvas(48, 27);
+      s.updateDetails('访客作品', '');
+      s.document.beginStroke(0, 0);
+      s.document.endStroke();
+      s.keepVisibleDraftForLogin();
+      await c.login('alice', 'development-only');
+      expect(s.title, '访客作品');
+      expect(s.draftKey, guest);
+      await s.saveDraft();
+      expect(storage.drafts[account], 'untouched');
+      expect(await s.publish(), isTrue);
+      expect(api.calls.last.$3!['title'], '访客作品');
+      expect(storage.drafts[account], 'untouched');
+    },
+  );
+  test('failed local writes are visible and recover on retry', () async {
+    final storage = _FailDraft();
+    final c = await controller(storage, PixelApi());
+    final s = PixelSession(c);
+    addTearDown(s.dispose);
+    await s.initialize('/pixel');
+    await s.saveDraft();
+    expect(s.draftSaveFailed, isTrue);
+    expect(s.unsaved, isTrue);
+    storage.fail = false;
+    await s.saveDraft();
+    expect(s.draftSaveFailed, isFalse);
+    expect(s.draftSaved, isTrue);
+    expect(s.notice, isEmpty);
+  });
   test('eyedropper samples a stroke or its background without painting and restores the tool', () {
     final doc = PixelDocument();
     addTearDown(doc.dispose);
@@ -263,6 +441,9 @@ void main() {
       voice: SilentVoice(),
     );
     await c.initialize();
+    final blank = PixelSession(c)..newCanvas(192, 108);
+    await blank.saveDraft();
+    blank.dispose();
     await tester.pumpWidget(
       MaterialApp(
         home: PixelPage(controller: c, onGo: (_) {}),
@@ -305,6 +486,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
+  testWidgets(
+    'compact dark studio fits and zooms below one, mobile controls can change custom ink',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final c = await controller(MemoryStorage(), PixelApi());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(),
+          home: PixelPage(controller: c, onGo: (_) {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('25%'), findsOneWidget);
+      await tester.tap(find.byTooltip('缩放 +'));
+      await tester.pumpAndSettle();
+      expect(find.text('33%'), findsOneWidget);
+      await tester.tap(find.byTooltip('适应屏幕'));
+      await tester.pumpAndSettle();
+      expect(find.text('25%'), findsOneWidget);
+      await tester.tap(find.byTooltip('前景色（画笔颜色）'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TabBar), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '#CC40A1');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('存入色板').first);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(18, 65));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('#CC40A1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   for (final width in [320.0, 390.0, 1280.0]) {
     testWidgets('pixel native tools and publish form fit width $width', (
       tester,
@@ -324,11 +539,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.brush), findsOneWidget);
-      expect(find.byIcon(Icons.colorize), findsOneWidget);
+      for (final tool in PixelTool.values) {
+        final button = find.byKey(ValueKey('pixel-tool-${tool.name}'));
+        expect(button, findsOneWidget);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(tester.widget<IconButton>(button).isSelected, isTrue);
+      }
       await tester.tap(find.byIcon(Icons.more_horiz).last);
       await tester.pumpAndSettle();
       expect(find.textContaining('PNG'), findsWidgets);
+      if (width <= 760) {
+        expect(
+          find.byKey(const ValueKey('pixel-actual-pixels')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('pixel-focus')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.fullscreen_exit));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.more_horiz), findsWidgets);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       c.dispose();

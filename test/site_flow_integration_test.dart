@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -37,6 +38,7 @@ class _ShareSite extends FakeSite implements SiteDataService {
         'success': true,
         'data': {
           'shareKey': 'public-1',
+          'author': '公开作者',
           'userMessage': '公开问题',
           'assistantMessage': '公开回答',
           'scene': {'city': '公开月城'},
@@ -104,12 +106,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NativeAuthPage), findsOneWidget);
     expect(find.byKey(const Key('auth-qq')), findsOneWidget);
-    await tester.ensureVisible(find.text('还没有账号，去注册'));
-    await tester.tap(find.text('还没有账号，去注册'));
+    await tester.ensureVisible(find.byKey(const Key('auth-alternate')));
+    await tester.tap(find.byKey(const Key('auth-alternate')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('auth-confirm')), findsOneWidget);
-    await tester.ensureVisible(find.text('已有账号，去登录'));
-    await tester.tap(find.text('已有账号，去登录'));
+    await tester.ensureVisible(find.byKey(const Key('auth-alternate')));
+    await tester.tap(find.byKey(const Key('auth-alternate')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('auth-name')));
     await tester.enterText(find.byKey(const Key('auth-name')), 'Alice');
@@ -160,6 +162,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.sharedConversation, isNull);
       expect(find.text('公开回答'), findsOneWidget);
+      expect(find.text('公开作者'), findsNothing);
+      await tester.tap(find.text('隐藏署名'));
+      await tester.pumpAndSettle();
+      expect(find.text('公开作者'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('transcript-filter')),
+        '公 回答',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('公开问题'), findsNothing);
+      expect(find.text('公开回答'), findsOneWidget);
+      expect(find.text('公开作者'), findsNothing);
+      String? clipboard;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.ensureVisible(find.text('复制所选内容'));
+      await tester.tap(find.text('复制所选内容'));
+      await tester.pumpAndSettle();
+      expect(clipboard, '八千代\n公开回答');
+      expect(clipboard, isNot(contains('公开月城')));
+      expect(c.sharedConversation, isNull);
+      await tester.ensureVisible(find.text('在房间继续对话'));
       await tester.tap(find.text('在房间继续对话'));
       expect(next, '/room/shared/public-1?continue=1');
       await tester.pumpWidget(const SizedBox());
@@ -209,8 +241,11 @@ void main() {
   );
 
   testWidgets(
-    'global guide opens through Navigator overlay and stays hidden on private room',
+    'guide opens from More and the floating pet stays out of the private room',
     (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final c = RoomController(
         storage: MemoryStorage(),
         site: _ShareSite(),
@@ -223,15 +258,18 @@ void main() {
         TsukuyomiApp(controller: c, initialPath: '/hub', loadNative: false),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SiteGuideButton), findsOneWidget);
-      await tester.tap(find.byType(SitePet));
+      expect(find.byType(SiteGuideButton), findsNothing);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final item = find.byKey(const ValueKey('site-explore-guide'));
+      await tester.ensureVisible(item);
+      await tester.tap(item);
       await tester.pumpAndSettle();
       expect(find.text('八千代向导'), findsWidgets);
       expect(tester.takeException(), isNull);
       final dialog = tester.element(find.byType(Dialog));
       Navigator.of(dialog).pop();
       await tester.pumpAndSettle();
-      final petContext = tester.element(find.byType(SiteGuideButton));
       // The navigation uses the actual app navigator beneath the global overlay.
       final navigator = tester.state<NavigatorState>(
         find.byType(Navigator).first,
@@ -239,7 +277,7 @@ void main() {
       navigator.pushNamed('/room');
       await tester.pumpAndSettle();
       expect(find.byType(SiteGuideButton), findsNothing);
-      expect(petContext.mounted, isTrue);
+      expect(find.byType(SitePet), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

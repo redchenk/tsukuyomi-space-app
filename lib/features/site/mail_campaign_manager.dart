@@ -11,7 +11,14 @@ import 'management_service.dart';
 import 'site_widgets.dart';
 
 class MailCampaignManager extends StatefulWidget {
-  const MailCampaignManager({super.key, required this.api});
+  const MailCampaignManager({
+    super.key,
+    required this.api,
+    this.inbox = false,
+    this.recipient,
+  });
+  final bool inbox;
+  final Map<String, dynamic>? recipient;
   final ManagementService api;
   @override
   State<MailCampaignManager> createState() => _MailCampaignManagerState();
@@ -19,6 +26,9 @@ class MailCampaignManager extends StatefulWidget {
 
 class _MailCampaignManagerState extends State<MailCampaignManager>
     with WidgetsBindingObserver {
+  bool get inbox => widget.inbox;
+  String recipientLabel(Map user) =>
+      inbox ? '@${user["username"]}' : textOf(user, 'email');
   final subject = TextEditingController(),
       body = TextEditingController(),
       actionUrl = TextEditingController(),
@@ -33,6 +43,7 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
       notice = '',
       pendingFingerprint = '',
       pendingId = '';
+  bool previewing = false;
   bool busy = false, configured = false, foreground = true;
   int epoch = 0, page = 1, detailPage = 1;
   Timer? timer;
@@ -40,7 +51,12 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final target = widget.recipient;
+    if (inbox && target != null && target['id'] != null) {
+      selected['${target["id"]}'] = target;
+    }
     refresh();
+    if (inbox) return;
     timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (foreground &&
           !busy &&
@@ -70,7 +86,11 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
     String method,
     String path, [
     Map<String, dynamic>? data,
-  ]) => widget.api.data(method, '/mail-campaigns$path', data);
+  ]) => widget.api.data(
+    method,
+    inbox ? '/site-messages$path' : '/mail-campaigns$path',
+    data,
+  );
   Future<void> run(Future<void> Function(int) action) async {
     if (busy) return;
     final current = ++epoch;
@@ -90,7 +110,8 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
   }
 
   Future<void> refresh() => run((current) async {
-    final result = await request('GET', '');
+    final result = inbox ? {'configured': true} : await request('GET', '');
+    if (!mounted || current != epoch) return;
     final users = await request(
       'GET',
       '/recipients?${Uri(queryParameters: {'search': search.text.trim(), 'role': role, 'page': '$page'}).query}',
@@ -131,26 +152,38 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
       'subject': subject.text.trim(),
       'body': body.text.trim(),
       'actionUrl': actionUrl.text.trim(),
-      'actionLabel': actionLabel.text.trim(),
+      if (!inbox)
+        'actionLabel': actionLabel.text.trim().isEmpty
+            ? '查看详情'
+            : actionLabel.text.trim(),
       'audience': mode == 'filtered'
           ? {'mode': mode, 'search': search.text.trim(), 'role': role}
           : {'mode': mode, 'userIds': selected.keys.toList()},
     };
     final fingerprint = jsonEncode(payload);
-    if (pendingFingerprint != fingerprint) {
+    if (!inbox && pendingFingerprint != fingerprint) {
       pendingFingerprint = fingerprint;
       pendingId = DriftSubmissions.uuid();
     }
     final preview = Map<String, dynamic>.from(
-      await request('POST', '/preview', {...payload, 'id': pendingId}),
+      await request('POST', '/preview', {
+        ...payload,
+        if (!inbox) 'id': pendingId,
+      }),
     );
     if (!mounted || current != epoch) return;
+    final batch = mapOf(preview['campaign']);
+    if (textOf(batch, 'id').isEmpty ||
+        (int.tryParse(textOf(batch, 'total')) ?? 0) < 1) {
+      throw const ApiFailure('请重新核对收件人');
+    }
     // Preview is a server-owned immutable batch. Never send from the editable form.
+    setState(() => previewing = true);
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const SiteText('确认邮件与收件人'),
+        title: SiteText(inbox ? '确认站内信与收件人' : '确认邮件与收件人'),
         content: SizedBox(
           width: 600,
           child: SingleChildScrollView(
@@ -158,28 +191,52 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('本批将发送给 ${preview['campaign']['total']} 个邮箱'),
+                Text(
+                  inbox
+                      ? '本次将发送给 ${batch["total"]} 人'
+                      : '本批将发送给 ${batch["total"]} 个邮箱',
+                ),
+                if (inbox)
+                  SiteText(
+                    mapOf(batch['audience'])['mode'] == 'filtered'
+                        ? '全部匹配用户'
+                        : '手动勾选用户',
+                  ),
                 ExpansionTile(
-                  title: const SiteText('查看收件邮箱（前 20 个）'),
+                  title: SiteText(inbox ? '查看收件人（前 20 个）' : '查看收件邮箱（前 20 个）'),
                   children: [
                     for (final user in rowsOf(preview['recipients']))
-                      Text('${user['email']}'),
+                      Text(recipientLabel(user)),
                   ],
                 ),
-                HtmlWidget(
-                  '${preview['html'] ?? ''}',
-                  onTapUrl: (_) async => true,
-                  customWidgetBuilder: (element) =>
-                      const {
-                        'img',
-                        'iframe',
-                        'script',
-                        'object',
-                        'embed',
-                      }.contains(element.localName)
-                      ? const SizedBox.shrink()
-                      : null,
-                ),
+                if (inbox) ...[
+                  const Divider(),
+                  Text(
+                    textOf(batch, 'subject'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SelectableText(textOf(batch, 'body')),
+                  if (textOf(batch, 'actionUrl').isNotEmpty)
+                    Text(textOf(batch, 'actionUrl')),
+                ] else
+                  HtmlWidget(
+                    '${preview['html'] ?? ''}',
+                    onTapUrl: (_) async => true,
+                    customWidgetBuilder: (element) =>
+                        const {
+                          'img',
+                          'iframe',
+                          'script',
+                          'object',
+                          'embed',
+                        }.contains(element.localName)
+                        ? const SizedBox.shrink()
+                        : null,
+                  ),
               ],
             ),
           ),
@@ -191,11 +248,16 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
           ),
           FilledButton(
             onPressed: configured ? () => Navigator.pop(context, true) : null,
-            child: Text('确认发送给 ${preview['campaign']['total']} 个邮箱'),
+            child: Text(
+              inbox
+                  ? '确认发送给 ${batch["total"]} 人'
+                  : '确认发送给 ${batch["total"]} 个邮箱',
+            ),
           ),
         ],
       ),
     );
+    if (mounted) setState(() => previewing = false);
     if (!mounted || current != epoch || confirmed != true) return;
     final campaign = await request(
       'POST',
@@ -203,6 +265,17 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
       {},
     );
     if (!mounted || current != epoch) return;
+    if (inbox) {
+      setState(() {
+        notice = '已向 ${campaign["total"]} 人发送站内信。';
+        subject.clear();
+        body.clear();
+        actionUrl.clear();
+        mode = 'selected';
+        selected.clear();
+      });
+      return;
+    }
     setState(() {
       notice = '已提交 ${campaign['total']} 个邮箱，发送将在后台继续。';
       pendingFingerprint = '';
@@ -279,15 +352,21 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SiteText('邮件群发', style: TextStyle(fontSize: 22)),
-        if (busy) const LinearProgressIndicator(),
+        SiteText(
+          inbox ? '发送站内信' : '邮件群发',
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+        ),
+        if (busy && !previewing) const LinearProgressIndicator(),
         if (error.isNotEmpty)
           Text(
             error,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         if (notice.isNotEmpty) Text(notice),
-        SiteText(configured ? '邮件通道已就绪 · 使用网站统一邮件样式' : '邮件通道未配置，仍可编辑和预览'),
+        if (inbox)
+          const SiteText('以系统通知的形式发送到用户的站内信箱')
+        else
+          SiteText(configured ? '邮件通道已就绪 · 使用网站统一邮件样式' : '邮件通道未配置，仍可编辑和预览'),
         Wrap(
           spacing: 8,
           children: [
@@ -340,12 +419,15 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
           child: const SiteText('搜索用户'),
         ),
         Text('匹配 ${recipients['total'] ?? 0} 名用户 · 已勾选 ${selected.length} 人'),
-        if (mode == 'filtered') const SiteText('将发送给全部匹配用户，包含其他分页；相同邮箱只发送一封。'),
+        if (mode == 'filtered')
+          SiteText(
+            inbox ? '将发送给全部匹配用户，包含其他分页。' : '将发送给全部匹配用户，包含其他分页。相同邮箱只发送一封。',
+          ),
         for (final user in rowsOf(recipients['items']))
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('${user['nickname'] ?? user['username']}'),
-            subtitle: Text('${user['email']}'),
+            subtitle: Text(recipientLabel(user)),
             value: selected.containsKey('${user['id']}'),
             onChanged: busy || mode != 'selected'
                 ? null
@@ -367,7 +449,7 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
             children: [
               for (final user in selected.values.toList())
                 ListTile(
-                  title: Text('${user['email']}'),
+                  title: Text(recipientLabel(user)),
                   trailing: IconButton(
                     onPressed: busy
                         ? null
@@ -382,35 +464,38 @@ class _MailCampaignManagerState extends State<MailCampaignManager>
           controller: subject,
           enabled: !busy,
           maxLength: 120,
-          decoration: const InputDecoration(labelText: '邮件主题'),
+          decoration: InputDecoration(labelText: inbox ? '站内信标题' : '邮件主题'),
         ),
         TextField(
           controller: body,
           enabled: !busy,
-          maxLength: 10000,
+          maxLength: inbox ? 5000 : 10000,
           minLines: 6,
           maxLines: 16,
-          decoration: const InputDecoration(labelText: '邮件正文'),
+          decoration: InputDecoration(labelText: inbox ? '站内信正文' : '邮件正文'),
         ),
         TextField(
           controller: actionUrl,
           enabled: !busy,
           maxLength: 1000,
-          decoration: const InputDecoration(labelText: '按钮链接（选填）'),
+          decoration: InputDecoration(
+            labelText: inbox ? '站内链接（选填）' : '按钮链接（选填）',
+          ),
         ),
-        TextField(
-          controller: actionLabel,
-          enabled: !busy,
-          maxLength: 30,
-          decoration: const InputDecoration(labelText: '按钮文字'),
-        ),
+        if (!inbox)
+          TextField(
+            controller: actionLabel,
+            enabled: !busy,
+            maxLength: 30,
+            decoration: const InputDecoration(labelText: '按钮文字'),
+          ),
         FilledButton(
           onPressed: busy ? null : prepare,
           child: const SiteText('预览并确认收件人'),
         ),
         TextButton(
           onPressed: busy ? null : refresh,
-          child: const SiteText('刷新发送记录'),
+          child: SiteText(inbox ? '刷新收件人' : '刷新发送记录'),
         ),
         for (final campaign in history)
           Padding(

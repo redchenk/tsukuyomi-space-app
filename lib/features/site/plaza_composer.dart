@@ -15,11 +15,16 @@ class PlazaComposer extends StatefulWidget {
     required this.onSubmit,
     required this.onLogin,
     required this.onChanged,
+    this.titleLength = 0,
+    this.before,
+    this.attachment,
     this.author = '',
     this.avatar = '',
     this.site = '',
   });
   final String author, avatar, site;
+  final Widget? before, attachment;
+  final int titleLength;
   final TextEditingController controller;
   final bool signedIn, busy;
   final VoidCallback onSubmit, onLogin;
@@ -40,7 +45,7 @@ class _PlazaComposerState extends State<PlazaComposer> {
   bool get _canSubmit =>
       !busy &&
       controller.text.trim().isNotEmpty &&
-      controller.text.length <= 300 &&
+      controller.text.length + widget.titleLength <= 300 &&
       controller.value.composing.isCollapsed;
 
   @override
@@ -68,7 +73,9 @@ class _PlazaComposerState extends State<PlazaComposer> {
         : selection.isValid
         ? selection.end
         : text.length;
-    if (text.length - (end - start) + value.length > 300) return;
+    if (text.length - (end - start) + value.length + widget.titleLength > 300) {
+      return;
+    }
     controller.value = TextEditingValue(
       text: text.replaceRange(start, end, value),
       selection: TextSelection(
@@ -138,7 +145,7 @@ class _PlazaComposerState extends State<PlazaComposer> {
           final canSubmit =
               !busy &&
               value.text.trim().isNotEmpty &&
-              value.text.length <= 300 &&
+              value.text.length + widget.titleLength <= 300 &&
               value.composing.isCollapsed;
           return CallbackShortcuts(
             bindings: {
@@ -188,6 +195,7 @@ class _PlazaComposerState extends State<PlazaComposer> {
                   ],
                 ),
                 const SizedBox(height: 20),
+                ?widget.before,
                 Row(
                   children: [
                     Expanded(
@@ -200,7 +208,7 @@ class _PlazaComposerState extends State<PlazaComposer> {
                       ),
                     ),
                     Text(
-                      '${value.text.length} / 300',
+                      '${value.text.length + widget.titleLength} / 300',
                       style: TextStyle(fontSize: 12, color: p.muted),
                     ),
                   ],
@@ -271,6 +279,7 @@ class _PlazaComposerState extends State<PlazaComposer> {
                     ],
                   ),
                 ),
+                ?widget.attachment,
                 const SizedBox(height: 14),
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,

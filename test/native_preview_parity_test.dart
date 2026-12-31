@@ -243,7 +243,7 @@ void main() {
             const ValueKey('nav-account-avatar:alice'),
           );
           expect(picture, findsOneWidget);
-          expect(tester.widget<SiteAvatar>(picture).size, 28);
+          expect(tester.widget<SiteAvatar>(picture).size, 34);
           expect(
             tester
                 .widget<RawImage>(

@@ -12,6 +12,7 @@ import 'package:tsukuyomi_space_app/features/site/wiki_page.dart';
 import 'package:tsukuyomi_space_app/features/site/friend_links_page.dart';
 import 'package:tsukuyomi_space_app/features/site/site_navigation.dart';
 import 'package:tsukuyomi_space_app/features/site/site_page.dart';
+import 'package:tsukuyomi_space_app/features/site/native_rich_text.dart';
 import 'package:tsukuyomi_space_app/features/site/user_center_page.dart';
 import 'package:tsukuyomi_space_app/features/site/user_profile_page.dart';
 import 'package:tsukuyomi_space_app/main.dart';
@@ -84,7 +85,9 @@ void main() {
         null,
       ),
     );
-    await tester.tap(find.text('进入房间'));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('site-explore-/room')));
     await tester.pumpAndSettle();
     expect(find.byType(RoomPage), findsOneWidget);
     expect(launches, 0);
@@ -94,7 +97,7 @@ void main() {
     expect(find.byType(SitePage), findsNothing);
     expect(site.calls.any((call) => call.contains('/api/hub-preview')), isTrue);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('进入房间'));
+    await tester.tap(find.byKey(const ValueKey('hub-enter-room')));
     await tester.pumpAndSettle();
     expect(find.byType(RoomPage), findsOneWidget);
     expect(find.byType(HubPage), findsNothing);
@@ -128,6 +131,71 @@ void main() {
       expect(find.byType(SitePage), findsNothing);
       expect(launches, 0);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'article desktop margins pin beside centered text and hand off to one mobile outline',
+    (tester) async {
+      final (_, site) = await mount(tester);
+      final text = List.filled(
+        45,
+        'The reader keeps its place when the sides collapse.',
+      ).join('\n\n');
+      site.fixtures['/api/articles/42'] = {
+        'success': true,
+        'data': {
+          'id': 42,
+          'title': '一次阅读测试',
+          'content_format': 'markdown',
+          'content':
+              '## 打开第一节\n\n$text\n\n### 跳到第二节\n\n$text\n\n## 最后读到这里\n\n$text',
+        },
+      };
+      Navigator.of(tester.element(find.byType(RoomPage)))
+          .pushNamed('/articles/42');
+      await tester.pumpAndSettle();
+      final outline = find.byKey(const Key('reader-contents-rail'));
+      final select = find.byKey(const Key('reader-link-article-section-2'));
+      final options = find.byKey(const Key('reader-margin-type'));
+      final bar = find.byKey(const Key('reading-bar'));
+      final prose = find.byType(NativeRichText).first;
+      expect(outline, findsOneWidget);
+      expect(options, findsOneWidget);
+      expect(bar, findsNothing);
+      expect(tester.getCenter(prose).dx, closeTo(720, 1));
+      final reader = tester.state<NativeRichTextState>(prose);
+      final scroll = Scrollable.of(tester.element(prose)).position;
+      scroll.jumpTo(1100);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(outline).dy, closeTo(96, 3));
+      expect(tester.getTopLeft(options).dy, closeTo(96, 3));
+      expect(tester.getTopRight(outline).dx, lessThan(350));
+      expect(tester.getTopLeft(options).dx, greaterThan(1090));
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      expect(reader.activeHeading.value, 'article-section-2');
+      expect(reader.readingProgress.value, greaterThan(.18));
+      expect(tester.getTopLeft(outline).dy, closeTo(96, 3));
+      await tester.tap(find.byKey(const Key('reader-contents-toggle')));
+      await tester.pumpAndSettle();
+      expect(select, findsNothing);
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      expect(find.text('阅读设置'), findsWidgets);
+      Navigator.of(tester.element(prose)).pop();
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1000, 960);
+      await tester.pumpAndSettle();
+      expect(outline, findsNothing);
+      expect(options, findsNothing);
+      expect(bar, findsOneWidget);
+      await tester.tap(find.descendant(of: bar, matching: find.text('目录')));
+      await tester.pumpAndSettle();
+      expect(find.text('文章目录'), findsOneWidget);
+      expect(find.text('最后读到这里'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -166,6 +234,9 @@ void main() {
   testWidgets('Plaza friend-link entry stays native', (tester) async {
     await mount(tester);
     Navigator.of(tester.element(find.byType(RoomPage))).pushNamed('/plaza');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('广场周边'));
+    await tester.tap(find.text('广场周边'));
     await tester.pumpAndSettle();
     final entry = find.byKey(const Key('plaza-friend-links'));
     await tester.ensureVisible(entry);
@@ -234,7 +305,9 @@ void main() {
       Navigator.of(tester.element(find.byType(HubPage))).pop();
       await tester.pumpAndSettle();
       expect(tester.state(find.byType(RoomSettingsPage)), same(state));
-      await tester.tap(find.text('进入房间'));
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('site-explore-/room')));
       await tester.pumpAndSettle();
       expect(find.byType(RoomPage), findsOneWidget);
       expect(find.byType(RoomSettingsPage), findsNothing);
@@ -318,12 +391,45 @@ void main() {
     await tester.tap(find.text('放弃并离开'));
     await tester.pumpAndSettle();
     expect(find.byType(HubPage), findsOneWidget);
-    await tester.tap(find.text('进入房间'));
+    await tester.tap(find.byKey(const ValueKey('hub-enter-room')));
     await tester.pumpAndSettle();
     expect(find.byType(RoomPage), findsOneWidget);
     expect(find.byType(RoomSettingsPage), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'OS brightness updates the room until a manual mode is selected',
+    (tester) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final (c, _) = await mount(tester);
+      Brightness current() =>
+          Theme.of(tester.element(find.byType(RoomPage))).brightness;
+      expect(current(), Brightness.dark);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await tester.pumpAndSettle();
+      expect(current(), Brightness.light);
+      await tester.tap(find.byTooltip('切换深色主题'));
+      await tester.pumpAndSettle();
+      expect(current(), Brightness.dark);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pump();
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await tester.pumpAndSettle();
+      expect(current(), Brightness.dark);
+      expect((c.storage as MemoryStorage).drafts['app-theme'], 'dark');
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final system = find.byKey(const Key('appearance-system'));
+      await tester.ensureVisible(system);
+      await tester.tap(system);
+      await tester.pumpAndSettle();
+      expect((c.storage as MemoryStorage).drafts['app-theme'], 'system');
+      expect(current(), Brightness.light);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('theme toggles are shared and survive recreating the app', (
     tester,

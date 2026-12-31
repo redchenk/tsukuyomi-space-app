@@ -141,3 +141,32 @@ registered in Flutter's license view. The QQ login image is copied from the
 website's `assets/icons/qq-login.png`; Tencent retains its brand rights.
 
 Audio recording uses [record](https://github.com/llfbandit/record) (BSD-3-Clause); the HarmonyOS build pins the [CPF-Flutter port](https://gitcode.com/CPF-Flutter/fluttertpc_record) at 7dfa5d9e8dd59da1dcc9f2ec9f7fe8e4a9e3daf9. Recording is started explicitly by the user and held in memory for transcription.
+
+## Website typography, images and entrance scene
+
+The native application uses the website's Outfit and Noto Sans SC font
+subsets converted to TrueType. The copyright statements and SIL Open Font
+License 1.1 are included in `assets/site/edition-OFL.txt`. The entrance scene
+contains a local build of the site's renderer with three.js. Its MIT notice
+is included in `assets/site/three-LICENSE.txt`. Both notices are available in
+the Flutter license view.
+
+The portraits, backgrounds, stills, clips and other editorial images are
+supplied through the owner's website project. The Google sign-in mark is
+copied from the site's `src/frontend/assets/icons/google-login.png`. Google
+retains the rights to its brand assets.
+
+## System speech recognition
+
+[speech_to_text](https://github.com/csdcorp/speech_to_text) 7.5.0 is
+distributed under the BSD 3-Clause License. Copyright 2019 Corner Software
+Development Corp. Its license is included in the Flutter license view.
+Recognition starts on explicit request and uses the platform's speech service.
+The resulting text is inserted into the local draft for review before sending.
+
+## Gallery drag and drop
+
+[desktop_drop 0.8.4](https://pub.dev/packages/desktop_drop/versions/0.8.4)
+is distributed under the Apache License 2.0. The package license is included
+in the Flutter license view. Gallery management accepts the first dropped
+image on macOS, Windows and Linux and opens a review dialog before upload.

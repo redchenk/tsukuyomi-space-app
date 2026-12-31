@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import 'appearance_picker.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../core/site_localization.dart';
@@ -15,6 +18,7 @@ const _groups = <String, List<(String, IconData)>>{
     ('/live2d', Icons.face),
   ],
   '发现': [
+    ('/picks', Icons.auto_awesome_outlined),
     ('/chatroom', Icons.forum_outlined),
     ('/wiki', Icons.menu_book),
     ('/plaza', Icons.forum_outlined),
@@ -30,6 +34,9 @@ const _groups = <String, List<(String, IconData)>>{
     ('/gallery/manage', Icons.collections),
   ],
   '空间': [
+    ('/pages', Icons.grid_view),
+    ('/about', Icons.info_outline),
+    ('/online', Icons.cloud_outlined),
     ('/hub', Icons.home_outlined),
     ('/', Icons.play_circle_outline),
     ('/download', Icons.download_outlined),
@@ -40,6 +47,7 @@ const _groups = <String, List<(String, IconData)>>{
   ],
   '账户与设置': [
     ('/user', Icons.person_outline),
+    ('/mine', Icons.bookmark_outline),
     ('/payments', Icons.account_balance_wallet_outlined),
     ('/notifications', Icons.notifications_outlined),
   ],
@@ -116,6 +124,7 @@ class _SiteExploreMenuState extends State<SiteExploreMenu> {
               'season' => Icons.eco_outlined,
               'search' => Icons.search,
               'music' => Icons.music_note,
+              'guide' => Icons.help_outline,
               'fullscreen' => Icons.fullscreen,
               '/app/update' => Icons.system_update_alt,
               _ => Icons.language,
@@ -208,8 +217,6 @@ class _SiteExploreMenuState extends State<SiteExploreMenu> {
         ? Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.menu_rounded, size: 17),
-              const SizedBox(width: 6),
               SiteText(
                 '更多',
                 style: TextStyle(
@@ -220,20 +227,7 @@ class _SiteExploreMenuState extends State<SiteExploreMenu> {
               const Icon(Icons.expand_more, size: 16),
             ],
           )
-        : FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SiteIcon('menu', size: 19),
-                const SizedBox(height: 1),
-                SiteText(
-                  '探索',
-                  style: const TextStyle(fontSize: 9, height: 1.2),
-                ),
-              ],
-            ),
-          ),
+        : const SiteIcon('menu', size: 19),
   );
 }
 
@@ -298,10 +292,12 @@ class _MenuContents extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (group.key == '账户与设置') const AppearancePicker(),
                         for (final item in group.value)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
                             child: ListTile(
+                              key: ValueKey('site-explore-${item.$1}'),
                               autofocus: item == groups.values.first.first,
                               dense: true,
                               visualDensity: VisualDensity.compact,

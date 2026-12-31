@@ -11,6 +11,7 @@ import 'package:tsukuyomi_space_app/core/models.dart';
 import 'package:tsukuyomi_space_app/core/site_client.dart';
 import 'package:tsukuyomi_space_app/features/room/room_controller.dart';
 import 'package:tsukuyomi_space_app/features/site/asset_library_page.dart';
+import 'package:tsukuyomi_space_app/features/site/native_gallery_details.dart';
 import 'package:tsukuyomi_space_app/features/site/editor_page.dart';
 import 'package:tsukuyomi_space_app/features/site/native_article_editor.dart';
 import 'package:tsukuyomi_space_app/features/site/native_asset_service.dart';
@@ -154,6 +155,211 @@ void main() {
         }),
         '![a  b](/x)',
       );
+    },
+  );
+
+  test(
+    'Markdown ignores private access links when there is no dedicated URL',
+    () {
+      const file = {
+        'access_url': '/private',
+        'display_url': '/published',
+        'url': '/fallback',
+        'metadata': {'title': '', 'fileName': 'readme.txt', 'alt': ''},
+      };
+      expect(nativeAssetUrl(file), '/private');
+      expect(nativeAssetMarkdown(file), '[readme.txt](/published)');
+    },
+  );
+  test('site attachment size limit exempts both administrator roles, with bounded reads', () async {
+    final site = _Site();
+    final c = await _room(site);
+    addTearDown(c.dispose);
+    var reads = 0, creates = 0;
+    final file = AssetUploadFile(
+      name: 'long.mp4',
+      size: maxAttachmentBytes + 1,
+      modified: 2,
+      readRange: (start, end) async {
+        expect(end - start, 65536);
+        reads++;
+        return Uint8List(end - start);
+      },
+    );
+    final service = NativeAssetService(c);
+    site.handler = (method, path, body) async {
+      expect(method, 'POST');
+      expect(path, '/api/assets/uploads');
+      expect(body?['storage'], 'auto');
+      expect(body?['size'], maxAttachmentBytes + 1);
+      creates++;
+      throw const ApiFailure('fixture stop', status: 400);
+    };
+    await expectLater(
+      service.upload(file),
+      throwsA(isA<ApiFailure>().having((e) => e.status, 'limit', 413)),
+    );
+    expect(reads, 0);
+    for (final role in ['admin', 'super_admin']) {
+      c.account = Account('alice', 'alice', role: role);
+      await expectLater(
+        service.upload(file),
+        throwsA(
+          isA<ApiFailure>().having((e) => e.status, 'mock endpoint', 400),
+        ),
+      );
+    }
+    expect(creates, 2);
+    expect(reads, 2);
+  });
+  testWidgets(
+    'attachment retries and pagination keep the submitted query and target page',
+    (tester) async {
+      final site = _Site(), c = await _room(site);
+      addTearDown(c.dispose);
+      final requests = <Map<String, String>>[];
+      var fail = true;
+      site.handler = (method, path, body) async {
+        if (path.startsWith('/api/assets?')) {
+          final q = Uri.parse(path).queryParameters;
+          requests.add(q);
+          if (q['page'] == '2' && fail) {
+            fail = false;
+            throw const ApiFailure('本页加载失败');
+          }
+          return {
+            'data': {
+              'assets': [],
+              'pagination': {'page': int.parse(q['page']!), 'totalPages': 3},
+            },
+          };
+        }
+        return {
+          'data': path == '/api/assets/uploads' ? [] : {'role': 'user'},
+        };
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssetLibraryPage(
+            controller: c,
+            path: '/attachments',
+            gallery: false,
+            onGo: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('attachment-search'));
+      Future<void> tap(String label) async {
+        final item = find.text(label).first;
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(search, '月光');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(requests.last['search'], '月光');
+      await tester.enterText(search, '还没提交');
+      await tap('下一页');
+      expect(requests.last['search'], '月光');
+      expect(requests.last['page'], '2');
+      expect(find.text('本页加载失败'), findsOneWidget);
+      await tap('重试');
+      expect(requests.last['page'], '2');
+      expect(requests.last['search'], '月光');
+      expect(tester.widget<TextField>(search).controller!.text, '还没提交');
+      await tap('上一页');
+      expect(requests.last['page'], '1');
+      expect(requests.last['search'], '月光');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'attachment filters, admin scope, resumable processing and cancellation match the site',
+    (tester) async {
+      final site = _Site();
+      final c = await _room(site);
+      c.account = const Account('alice', 'alice', role: 'admin');
+      addTearDown(c.dispose);
+      var cancelled = false;
+      site.handler = (method, path, body) async {
+        if (method == 'DELETE') {
+          expect(path, '/api/assets/uploads/resume-id');
+          cancelled = true;
+          return {'success': true, 'data': {}};
+        }
+        return {
+          'success': true,
+          'data': path == '/api/user/profile'
+              ? {'role': 'admin'}
+              : path == '/api/assets/uploads'
+              ? [
+                  if (!cancelled)
+                    {
+                      'id': 'resume-id',
+                      'fileName': 'notes.txt',
+                      'received': 3,
+                      'size': 4,
+                    },
+                  {
+                    'id': 'processing',
+                    'fileName': 'other.txt',
+                    'received': 4,
+                    'size': 4,
+                    'processing': true,
+                  },
+                ]
+              : {
+                  'assets': [],
+                  'pagination': {'page': 1, 'totalPages': 1},
+                },
+        };
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssetLibraryPage(
+            controller: c,
+            path: '/attachments?scope=all',
+            gallery: false,
+            onGo: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      String last() =>
+          site.calls.lastWhere((r) => r.path.startsWith('/api/assets?')).path;
+      expect(last(), contains('scope=all'));
+      expect(find.text('已确认 75%'), findsOneWidget);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const Key('cancel-upload-processing')),
+            )
+            .onPressed,
+        isNull,
+      );
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('我的附件'));
+      expect(last(), isNot(contains('scope=all')));
+      await tap(find.text('文档'));
+      expect(last(), contains('type=document'));
+      await tap(find.text('清除筛选'));
+      expect(last(), contains('type=all'));
+      await tap(find.byKey(const Key('cancel-upload-resume-id')));
+      expect(cancelled, isTrue);
+      expect(find.text('notes.txt'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     },
   );
 
@@ -511,7 +717,16 @@ void main() {
                 : path == '/api/assets/uploads'
                 ? []
                 : {
-                    'assets': [],
+                    'assets': [
+                      if (!gallery)
+                        {
+                          'id': 7,
+                          'original_name': '花火.jpg',
+                          'mime_type': 'image/jpeg',
+                          'url': '/fixtures/fireworks.jpg',
+                          'size': 4096,
+                        },
+                    ],
                     'pagination': {'page': 1, 'totalPages': 2, 'total': 24},
                   },
           };
@@ -549,6 +764,17 @@ void main() {
           } else {
             expect(find.text('文档'), findsOneWidget);
             expect(find.text('全部用户'), findsNothing);
+            final tile = find.byKey(const Key('attachment-copy-7'));
+            final image = find.descendant(
+              of: tile,
+              matching: find.byType(NativeGalleryImage),
+            );
+            expect(tester.widget<NativeGalleryImage>(image).fit, BoxFit.cover);
+            final bounds = tester.getSize(tile);
+            expect(
+              bounds.aspectRatio,
+              closeTo(width <= 700 ? 1.2 : 1.65, .001),
+            );
           }
         },
       );
@@ -556,7 +782,7 @@ void main() {
   }
 
   testWidgets(
-    'gallery upload resizes to 2200px and sends the JPEG legacy contract',
+    'gallery confirms the artwork and sends a matching JPEG at 2200px',
     (tester) async {
       final site = _Site();
       final controller = await _room(site);
@@ -602,12 +828,31 @@ void main() {
       await tester.tap(upload);
       // Pump fake-zone continuations between real file/codec/isolate events.
       // A single blocking receipt await cannot advance those continuations.
-      for (var attempt = 0; attempt < 1000 && !posted.isCompleted; attempt++) {
+      final publish = find.byKey(const Key('gallery-art-submit'));
+      for (
+        var attempt = 0;
+        attempt < 1000 && publish.evaluate().isEmpty;
+        attempt++
+      ) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
         await tester.pump();
       }
+      expect(posted.isCompleted, isFalse);
+      await tester.pumpAndSettle();
+      expect(find.text('original'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('gallery-art-title')), '映月');
+      await tester.enterText(
+        find.byKey(const Key('gallery-art-description')),
+        '入夜后的天际线',
+      );
+      await tester.ensureVisible(find.text('场景').last);
+      await tester.tap(find.text('场景').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(publish);
+      await tester.tap(publish);
+      await tester.pumpAndSettle();
       expect(
         posted.isCompleted,
         isTrue,
@@ -619,7 +864,13 @@ void main() {
       );
       expect(request.body!['mimeType'], 'image/jpeg');
       expect(request.body!['collection'], 'gallery');
-      expect(request.body!['fileName'], 'original.png');
+      expect(request.body!['fileName'], 'original.jpg');
+      expect(request.body!['alt'], '映月');
+      expect(request.body!['artwork'], {
+        'title': '映月',
+        'description': '入夜后的天际线',
+        'category': 'scene',
+      });
       final dataUrl = request.body!['dataUrl'] as String;
       expect(dataUrl, startsWith('data:image/jpeg;base64,'));
       final jpeg = image.decodeJpg(base64Decode(dataUrl.split(',').last))!;
@@ -697,7 +948,7 @@ void main() {
       );
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      final publishButton = find.widgetWithText(FilledButton, '发布文章');
+      final publishButton = find.widgetWithText(FilledButton, '发布');
       await tester.ensureVisible(publishButton);
       await tester.pumpAndSettle();
       expect(publishButton.hitTestable(), findsOneWidget);
@@ -750,7 +1001,7 @@ void main() {
       });
       final input = tester.widget<TextField>(body).controller!;
       input.selection = const TextSelection(baseOffset: 0, extentOffset: 7);
-      await tester.tap(find.widgetWithText(TextButton, '加粗'));
+      await tester.tap(find.byTooltip('加粗'));
       await tester.pumpAndSettle();
       expect(preview, findsOneWidget);
       expect(body, findsOneWidget);

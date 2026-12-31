@@ -18,7 +18,8 @@ Future<void> showSiteSeasonPicker(BuildContext context) async {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final entry in const {
+                for (final entry in {
+                  if (controller.campaign) 'new-year': '元旦',
                   'auto': '跟随季节',
                   'spring': '樱花',
                   'summer': '夏日',

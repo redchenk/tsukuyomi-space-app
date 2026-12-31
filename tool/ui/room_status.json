@@ -1,0 +1,147 @@
+{
+  "title": [
+    "同步与存储",
+    "同期と保存",
+    "Sync and storage"
+  ],
+  "local": [
+    "本地语义向量",
+    "ローカル意味ベクトル",
+    "Local semantic search"
+  ],
+  "degraded": [
+    "语义服务暂不可用，已使用原文检索",
+    "意味検索を利用できないため、本文で検索します",
+    "Semantic search unavailable. Searching original text."
+  ],
+  "indexed": [
+    "{count} 条已索引",
+    "{count}件登録済み",
+    "{count} indexed"
+  ],
+  "pending": [
+    "{count} 条待处理",
+    "処理待ち {count}件",
+    "{count} pending"
+  ],
+  "failed": [
+    "{count} 条同步失败",
+    "{count}件の同期に失敗",
+    "{count} sync failures"
+  ],
+  "analysis": [
+    "{count} 轮待分析",
+    "分析待ち {count}件",
+    "{count} turns awaiting analysis"
+  ],
+  "analysisFailed": [
+    "{count} 轮分析暂未完成，评分和互动进度可能尚未更新。",
+    "{count}件の会話が未分析のため、スコアと進捗に反映されていない場合があります。",
+    "Analysis failed for {count} turns. Scores and interaction progress may be delayed."
+  ],
+  "note": [
+    "向量与对话分析只在服务器本地执行。后台繁忙时使用已有记忆检索，聊天保存不等待模型。",
+    "ベクトル処理と会話分析はサーバー内でのみ実行します。混雑時は既存の記憶を検索し、モデルを待たずに会話を保存します。",
+    "Indexing and conversation analysis run on the server. When busy, the server searches existing memories and saves chats without waiting for the model."
+  ],
+  "mem0": [
+    "Mem0 本机持久化检索",
+    "Mem0 永続検索",
+    "Mem0 persistent search"
+  ],
+  "fallback": [
+    "Mem0 暂不可用，已使用本地检索",
+    "Mem0 が使えないためローカル検索を使用します",
+    "Mem0 unavailable. Using local search."
+  ],
+  "sqlite": [
+    "SQLite 向量检索",
+    "SQLite ベクトル検索",
+    "SQLite vector search"
+  ],
+  "synced": [
+    "Milvus 已同步",
+    "Milvus 同期済み",
+    "Milvus synced"
+  ],
+  "score": [
+    "好感度 {value}/{max}",
+    "好感度 {value}/{max}",
+    "Affinity {value}/{max}"
+  ],
+  "rules": [
+    "完成并保存一轮新对话 +1，无需开启长期记忆或写日记。共同约定、表达信任经确认后，本轮最多 +2，不重复累加。每天最多增长 10 点。重复内容、重新生成、要求加分不重复计分，缺席、悲伤和拒绝不扣分。",
+    "新しい会話を1往復保存すると +1。長期記憶や日記は不要です。約束や信頼の表現が確認されると1往復で最大 +2、1日最大 +10。繰り返しや再生成、加点の要求に重複加点はなく、不在や悲しみ、拒否で減点されません。",
+    "A new saved turn earns +1, even without memory or a diary. A confirmed promise or expression of trust can bring the turn to +2, up to 10 points a day. Repeats, regeneration and requests for points earn no extra credit. Absence, sadness and refusal never cost points."
+  ],
+  "totals": [
+    "历史共 {count} 条互动，累计 +{total}。最近 12 条 +{recent}，更早记录 +{earlier}。今日 +{today}/10。",
+    "全{count}件で +{total}。直近12件 +{recent}、それ以前 +{earlier}。本日 +{today}/10。",
+    "{count} interactions, +{total} in all. Last 12 +{recent}, earlier +{earlier}. Today +{today}/10."
+  ],
+  "recent": [
+    "最近互动记录",
+    "最近のやりとり",
+    "Recent interactions"
+  ],
+  "ledger": [
+    "分数变化按当前完整记录累加。修改对话后，相关记录会随之更新。历史记录保留原有计分结果。",
+    "スコアは全記録から計算します。会話を編集すると関連記録が更新され、過去の採点結果は保持されます。",
+    "Scores use the full history. Edits update related entries. Earlier results retain their original scoring."
+  ],
+  "older": [
+    "查看更早记录",
+    "以前の記録を表示",
+    "View earlier records"
+  ],
+  "changed": [
+    "互动记录已更新，请重新查看。",
+    "記録が更新されました。もう一度確認してください。",
+    "Interaction history changed. Review the updated list."
+  ],
+  "refresh": [
+    "刷新处理状态",
+    "処理状況を更新",
+    "Refresh status"
+  ],
+  "retry": [
+    "重新处理失败任务",
+    "失敗した処理を再試行",
+    "Retry failed tasks"
+  ],
+  "sync": [
+    "同步向量库",
+    "ベクトルDBを同期",
+    "Sync vector index"
+  ],
+  "queued": [
+    "已将失败任务重新加入后台队列",
+    "失敗した処理をキューに戻しました",
+    "Failed tasks queued again"
+  ],
+  "completed": [
+    "向量记忆已同步",
+    "ベクトル記憶を同期しました",
+    "Vector memories synced"
+  ],
+  "partial": [
+    "向量同步部分失败，将在下次检索时继续重试",
+    "一部の同期に失敗しました。次の検索時に再試行します",
+    "Some items failed to sync. They will retry on the next search."
+  ],
+  "error": [
+    "处理状态暂时不可用，请稍后再试",
+    "処理状況を取得できません。後で再試行してください",
+    "Status unavailable. Try again later."
+  ],
+  "retryError": [
+    "暂时无法重新处理，请稍后再试",
+    "再処理できません。後で再試行してください",
+    "Unable to requeue tasks. Try again later."
+  ],
+  "syncError": [
+    "向量同步失败，请稍后再试",
+    "ベクトル同期に失敗しました。後で再試行してください",
+    "Vector sync failed. Try again later."
+  ]
+}

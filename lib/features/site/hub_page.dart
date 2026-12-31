@@ -17,7 +17,16 @@ import 'hub_pixel_preview.dart';
 import 'native_site_shell.dart';
 import 'site_widgets.dart';
 
-import 'site_chrome.dart';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+
+import '../../core/site_theme.dart';
+import 'edition_actions.dart';
+import 'edition_content.dart';
+import 'edition_data.dart';
+import 'edition_widgets.dart';
+import 'site_icon.dart';
 import 'site_notice.dart';
 
 /// Native counterpart of the website HubPage and its aggregated preview API.
@@ -41,7 +50,56 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
   final _greeting = TextEditingController();
   Map<String, dynamic> _data = {}, _settings = {};
   String _scope = '', _siteUrl = '', _error = '', _notice = '';
-  final _journal = GlobalKey();
+  final _journal = GlobalKey(), _feed = GlobalKey();
+  final _quick = TextEditingController();
+  final _scroll = ScrollController();
+  static int _previous = -1;
+  int _tide = 0, _artRequest = 0;
+  bool _sending = false, _artLoading = false;
+  bool? _visible;
+  String _selection = 'mix', _flow = 'all', _feedback = '', _artError = '';
+  List<Map<String, dynamic>> _art = [];
+  void _chooseTide() {
+    final count = tideTitles.length;
+    final skip = _previous >= 0 && _previous < count && count > 1;
+    final draw = math.Random().nextInt(skip ? count - 1 : count);
+    _previous = _tide = skip && draw >= _previous ? draw + 1 : draw;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current && _visible == false) {
+      _chooseTide();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    } else if (current && _visible == null) {
+      final name = ModalRoute.of(context)?.settings.name ?? '';
+      final fragment = Uri.tryParse(name)?.fragment;
+      if (['picks', 'under-the-moon'].contains(fragment)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _jump(fragment == 'picks' ? _journal : _feed);
+        });
+      }
+    }
+    _visible = current;
+  }
+
+  void _jump(GlobalKey key) {
+    final target = key.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        alignment: .09,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+      );
+    }
+  }
+
   List<Map<String, dynamic>> _articles = [];
   bool _loading = true;
   int _request = 0;
@@ -50,6 +108,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _chooseTide();
     WidgetsBinding.instance.addObserver(this);
     _repo = SiteRepository(
       api: c.site as SiteDataService,
@@ -73,6 +132,11 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
       _data = {};
       _settings = {};
       _greeting.clear();
+      _quick.clear();
+      _artRequest++;
+      _art = [];
+      _artError = _feedback = '';
+      _artLoading = _sending = false;
       _articles = [];
 
       _load();
@@ -86,6 +150,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed &&
         mounted &&
         ModalRoute.of(context)?.isCurrent == true) {
+      _chooseTide();
       _load();
     }
   }
@@ -96,6 +161,8 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
 
     c.removeListener(_accountChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _quick.dispose();
+    _scroll.dispose();
     _greeting.dispose();
     super.dispose();
   }
@@ -112,7 +179,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
     ]);
     try {
       if (_data.isEmpty) {
-        final cached = await _repo.cached('/api/hub-preview');
+        final cached = await _repo.cached('/api/hub-preview?view=home');
         if (cached != null && mounted && ticket == _request) {
           setState(() {
             _data = mapOf(cached.data);
@@ -121,7 +188,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
         }
       }
       final result = await _repo
-          .read('/api/hub-preview')
+          .read('/api/hub-preview?view=home')
           .timeout(
             const Duration(seconds: 8),
             onTimeout: () => throw const ApiFailure('内容读取超时，请重试'),
@@ -132,6 +199,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
         _data = mapOf(result.data);
         _notice = result.notice;
       });
+      await _loadArt();
     } catch (e) {
       if (mounted && ticket == _request) setState(() => _error = '$e');
     } finally {
@@ -195,379 +263,581 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
         'ja' => ja,
         _ => zh,
       };
-  String articlePath(Map article) {
-    if (article['id'] == null) return '/stage';
-    final slug = textOf(article, 'slug');
-    return '/articles/${Uri.encodeComponent('${article['id']}')}${slug.isEmpty ? '' : '/${Uri.encodeComponent(slug)}'}';
+  Future<void> _loadArt() async {
+    final ticket = ++_artRequest;
+    final category = _selection;
+    final highlights = rowsOf(_data['highlights'])
+        .map(editionHighlight)
+        .toList();
+    final gallery = mapOf(_data['gallery']);
+    final defaults = category == 'mix';
+    setState(() {
+      _artError = '';
+      _art = defaults ? highlights : [];
+      _artLoading = false;
+    });
+    if (category == 'articles' ||
+        (defaults && (highlights.isNotEmpty || gallery.isEmpty))) {
+      return;
+    }
+    setState(() => _artLoading = true);
+    try {
+      final doc = await _repo.read(
+        '/api/assets/gallery?page=1&limit=${defaults ? 3 : 4}&search=&category=${defaults ? "" : category}&sort=latest',
+      );
+      if (!mounted || ticket != _artRequest) return;
+      final items = rowsOf(mapOf(doc.data)['assets']);
+      setState(
+        () => _art = items.isEmpty && defaults && gallery.isNotEmpty
+            ? [editionHighlight(gallery)]
+            : items,
+      );
+    } catch (e) {
+      if (mounted && ticket == _artRequest) {
+        setState(() {
+          if (defaults && gallery.isNotEmpty) {
+            _art = [editionHighlight(gallery)];
+          } else {
+            _artError = '$e';
+          }
+        });
+      }
+    } finally {
+      if (mounted && ticket == _artRequest) setState(() => _artLoading = false);
+    }
+  }
+
+  Future<void> _publish() async {
+    final text = _quick.text.trim();
+    if (text.isEmpty || _sending || c.account == null) return;
+    final session = EditionSession(c);
+    setState(() {
+      _sending = true;
+      _feedback = '';
+    });
+    try {
+      final result = await session.request('POST', '/api/messages', {
+        'content': text,
+        'category': 'auto',
+      });
+      if (!mounted || !session.current) return;
+      final pending =
+          mapOf(result['moderation'])['status'] == 'pending' ||
+          mapOf(result['data'])['status'] == 'pending';
+      setState(() {
+        _quick.clear();
+        _feedback = pending ? '已提交，等待审核' : '已发布到月读广场';
+        if (!pending) _flow = 'messages';
+      });
+      if (!pending) unawaited(_load());
+    } catch (e) {
+      if (mounted && session.current) setState(() => _feedback = '$e');
+    } finally {
+      if (mounted && session.current) setState(() => _sending = false);
+    }
+  }
+
+  List<Map<String, dynamic>> get stories {
+    final first = mapOf(_data['article']);
+    final list = [..._articles];
+    if (first.isEmpty) return list;
+    final id = textOf(first, 'id');
+    final match = list.where((e) => textOf(e, 'id') == id).firstOrNull;
+    return [
+      {...?match, ...first},
+      ...list.where((e) => textOf(e, 'id') != id),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final featured = mapOf(_data['article']).isNotEmpty
-        ? mapOf(_data['article'])
-        : _articles.firstOrNull ?? {};
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 980;
+    final edge = editionEdge(width).clamp(0.0, 56.0);
     return NativeSiteShell(
       controller: c,
-      title: '中枢',
+      title: '大厅',
       onGo: widget.onGo,
       onTheme: widget.onTheme,
+      scrollController: _scroll,
       onRefresh: _load,
       fullBleed: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          RepaintBoundary(
-            child: HubHero(
-              input: _greeting,
-              onEnter: _enter,
-              onDiscover: () {
-                final target = _journal.currentContext;
-                if (target != null) {
-                  Scrollable.ensureVisible(
-                    target,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 300),
-                    alignment: .12,
-                  );
-                }
-              },
+      child: EditionFeed(
+        controller: c,
+        onGo: widget.onGo,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            RepaintBoundary(
+              child: HubHero(
+                onGo: widget.onGo,
+                onEnter: _enter,
+                onDiscover: () => _jump(_journal),
+              ),
             ),
-          ),
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1360),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: MediaQuery.sizeOf(context).width > 600 ? 48 : 20,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (announcementContent(_settings).isNotEmpty)
-                      _announcement(),
-                    SizedBox(key: _journal, height: 40),
-                    _heading(
-                      '01 — UNDER THE MOON',
-                      tr('月下新鲜事', 'Under the moon', '月の下の新着'),
-                      tr(
-                        '把值得记录的日常，变成值得阅读的故事。',
-                        'Everyday moments, made into stories worth keeping.',
-                        '日々の記録を、読みたい物語に。',
-                      ),
-                      tr('全部文章', 'All stories', '記事一覧'),
-                      '/stage',
-                    ),
-                    if (_loading && _data.isEmpty)
-                      const LinearProgressIndicator(),
-                    if (_error.isNotEmpty) _status(_error, error: true),
-                    if (_notice.isNotEmpty) _status(_notice),
-                    _stories(featured),
-                    _heading(
-                      '02 — WANDER A LITTLE',
-                      tr('随心逛逛', 'Follow your curiosity', '気ままに歩こう'),
-                      tr(
-                        '喜欢的事，都能在这里找到一席之地。',
-                        'A little space for everything you love.',
-                        '好きなことが見つかる場所。',
-                      ),
-                    ),
-                    _places(),
-                    _heading(
-                      '03 — SMALL MOMENTS, SHARED',
-                      tr('月光下的声音', 'Meet under the moon', '月明かりの下で'),
-                      tr(
-                        '今天的小事、想分享的心情，总有人愿意听。',
-                        'Small moments, little thoughts, and someone who’s here to listen.',
-                        '今日の小さな出来事を分かち合おう。',
-                      ),
-                      tr('去广场坐坐', 'Visit the plaza', '広場へ'),
-                      '/plaza',
-                    ),
-                    for (final m in rowsOf(_data['messages']).take(3))
-                      ListTile(
-                        onTap: () => widget.onGo('/plaza'),
-                        leading: SiteAvatar(
-                          value: textOf(m, 'avatar'),
-                          name: userDisplayName(m, prefix: 'author'),
-                          site: c.settings.siteUrl,
-                        ),
-                        title: Text(userDisplayName(m, prefix: 'author')),
-                        subtitle: Text(
-                          textOf(m, 'content'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Text(dateText(m['created_at'])),
-                      ),
-                    if (rowsOf(_data['messages']).isEmpty)
-                      Text(
-                        tr(
-                          '安静的广场，等你留下第一句问候。',
-                          'A quiet plaza, waiting for your first hello.',
-                          '静かな広場は、あなたの挨拶を待っています。',
-                        ),
-                      ),
-                    const SizedBox(height: 36),
-                    InkWell(
-                      onTap: () => widget.onGo('/drift'),
-                      child: Container(
-                        key: const Key('hub-letter'),
-                        padding: const EdgeInsets.all(32),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          image: const DecorationImage(
-                            image: AssetImage(
-                              'assets/images/drift/lantern/lake-wide.webp',
-                            ),
-                            fit: BoxFit.cover,
-                            colorFilter: ColorFilter.mode(
-                              Colors.black54,
-                              BlendMode.darken,
-                            ),
-                          ),
-                        ),
-                        child: Column(
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1432),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(edge, wide ? 38 : 18, edge, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_notice.isNotEmpty) _status(_notice),
+                      if (_error.isNotEmpty) _status(_error, error: true),
+                      _selectionView(),
+                      SizedBox(height: wide ? 50 : 34),
+                      if (wide)
+                        Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              tr(
-                                '写给远方的某个人',
-                                'A LETTER TO SOMEONE, SOMEWHERE',
-                                '遠くの誰かへの手紙',
-                              ),
-                              style: const TextStyle(color: Colors.white70),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              tr(
-                                '把心事，交给星海。',
-                                'Let a little thought drift away.',
-                                '思いを星の海へ。',
-                              ),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontFamily: RoomStyle.serif,
-                              ),
-                            ),
-                            Text(
-                              tr(
-                                '写一封信，让月光带它去遇见一个陌生人。',
-                                'Write a letter. Let the moon find someone to read it.',
-                                '手紙を月明かりに託そう。',
-                              ),
-                              style: const TextStyle(color: Colors.white),
-                            ),
+                            Expanded(flex: 2, child: _flowView()),
+                            const SizedBox(width: 42),
+                            Expanded(child: _places()),
                           ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    const SiteBeianLinks(),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _heading(
-    String eyebrow,
-    String title,
-    String description, [
-    String? label,
-    String? path,
-  ]) => Padding(
-    padding: const EdgeInsets.only(top: 24, bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(eyebrow, style: const TextStyle(fontSize: 11, letterSpacing: 1.6)),
-        const SizedBox(height: 12),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 20,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontFamily: RoomStyle.serif,
-                fontSize: 30,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            if (label != null)
-              TextButton(
-                onPressed: () => widget.onGo(path!),
-                child: Text('$label →'),
-              ),
-          ],
-        ),
-        Text(description),
-        const SizedBox(height: 18),
-        const Divider(),
-      ],
-    ),
-  );
-  Widget _art(String url, String fallback) {
-    final asset = Image.asset(
-      fallback,
-      fit: BoxFit.cover,
-      excludeFromSemantics: true,
-    );
-    final uri = endpointUri(c.settings.siteUrl).resolve(url);
-    return url.isEmpty ||
-            !['http', 'https'].contains(uri.scheme) ||
-            uri.userInfo.isNotEmpty
-        ? asset
-        : Image.network(
-            '$uri',
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => asset,
-          );
-  }
-
-  Widget _stories(Map featured) {
-    final art = SeasonalArt(RoomStyle(context).palette.season);
-    final tile = InkWell(
-      onTap: () => widget.onGo(articlePath(featured)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: _art(textOf(featured, 'cover_image'), art.article),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(textOf(featured, 'category', tr('月读手记', 'Journal', '手記'))),
-          Text(
-            textOf(
-              featured,
-              'title',
-              tr(
-                '每一个故事，都值得被看见。',
-                'Every story deserves a little light.',
-                'すべての物語に光を。',
-              ),
-            ),
-            style: const TextStyle(
-              fontSize: 24,
-              fontFamily: RoomStyle.serif,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          Text(plainText(textOf(featured, 'excerpt'))),
-          Text(userDisplayName(featured, prefix: 'author', fallback: '')),
-        ],
-      ),
-    );
-    final latest = _articles
-        .where((a) => a['id'] != featured['id'])
-        .take(4)
-        .toList();
-    final list = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(tr('最近写下', 'Recent stories', '最近の記事')),
-        if (latest.isEmpty)
-          TextButton(
-            onPressed: () => widget.onGo('/stage'),
-            child: Text(tr('去主舞台发现更多故事', 'Discover more stories', 'もっと読む')),
-          ),
-        for (final (i, a) in latest.indexed)
-          ListTile(
-            leading: Text('0${i + 1}'),
-            onTap: () => widget.onGo(articlePath(a)),
-            title: Text(textOf(a, 'title')),
-            subtitle: Text(userDisplayName(a, prefix: 'author', fallback: '')),
-            trailing: const Icon(Icons.north_east),
-          ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (_, box) => box.maxWidth > 720
-          ? Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 6, child: tile),
-                const SizedBox(width: 40),
-                Expanded(flex: 5, child: list),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [tile, const SizedBox(height: 20), list],
-            ),
-    );
-  }
-
-  Widget _places() {
-    final art = SeasonalArt(RoomStyle(context).palette.season),
-        pixel = mapOf(_data['pixel']);
-    final places = [
-      (
-        '/gallery',
-        tr('光影收藏', 'Collected light', '光のコレクション'),
-        _art(textOf(mapOf(_data['gallery']), 'url'), art.gallery),
-      ),
-      (
-        '/pixel',
-        tr('像素里的宇宙', 'Little pixel worlds', 'ピクセルの宇宙'),
-        pixel.isEmpty ? _art('', art.pixel) : HubPixelPreview(artwork: pixel),
-      ),
-      (
-        '/wiki',
-        tr('走进月读世界', 'The world of Tsukuyomi', '月読の世界へ'),
-        _art('', 'assets/images/navigation/wiki-study.webp'),
-      ),
-      (
-        '/game',
-        tr('一起玩一会儿', 'A little time to play', '一緒に遊ぼう'),
-        _art('', 'assets/images/navigation/kaguya-run.webp'),
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (_, box) {
-        final n = box.maxWidth > 900 ? 4 : 2;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 16,
-          children: [
-            for (final p in places)
-              SizedBox(
-                width: (box.maxWidth - 12 * (n - 1)) / n,
-                child: InkWell(
-                  onTap: () => widget.onGo(p.$1),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AspectRatio(
-                        aspectRatio: .92,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: p.$3,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '${p.$2} ↗',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
+                        )
+                      else ...[
+                        _flowView(),
+                        const SizedBox(height: 30),
+                        _places(),
+                      ],
+                      EditionFooter(onGo: widget.onGo, scroll: _scroll),
                     ],
                   ),
                 ),
               ),
+            ),
           ],
-        );
+        ),
+      ),
+    );
+  }
+
+  Widget _selectionView() {
+    final items = stories;
+    final link = switch (_selection) {
+      'mix' => '/picks',
+      'articles' => '/stage',
+      _ => '/gallery?category=$_selection',
+    };
+    final more = TextButton.icon(
+      style: TextButton.styleFrom(
+        foregroundColor: SitePalette.of(context).muted,
+        padding: EdgeInsets.zero,
+      ),
+      onPressed: () => widget.onGo(link),
+      label: const SiteText(
+        '查看全部',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      icon: const SiteIcon('arrowRight', size: 15),
+      iconAlignment: IconAlignment.end,
+    );
+    final tabs = EditionTabs(
+      labels: const {'mix': '推荐', 'articles': '文章', ...editionImageCategories},
+      value: _selection,
+      onChanged: (choice) {
+        if (_selection != choice) {
+          _selection = choice;
+          _loadArt();
+        }
       },
+    );
+    final tiles = <Widget>[
+      if (_selection == 'mix' && _art.isNotEmpty && items.isNotEmpty)
+        EditionTile(items.first),
+      for (final image in _art.take(_selection == 'mix' ? 3 : 4))
+        EditionTile(image, image: true),
+      if (_art.isEmpty && ['mix', 'articles'].contains(_selection))
+        for (final row in items.take(4)) EditionTile(row),
+    ];
+    return Column(
+      key: _journal,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) => box.maxWidth < 820
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: EditionLabel(
+                            '月下精选',
+                            'sparkles',
+                            color: SitePalette.of(context).coral,
+                          ),
+                        ),
+                        more,
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    tabs,
+                  ],
+                )
+              : Row(
+                  children: [
+                    SizedBox(
+                      width: 172,
+                      child: EditionLabel(
+                        '月下精选',
+                        'sparkles',
+                        color: SitePalette.of(context).coral,
+                      ),
+                    ),
+                    Expanded(child: tabs),
+                    more,
+                  ],
+                ),
+        ),
+        const SizedBox(height: 18),
+        if (_artLoading || (_loading && tiles.isEmpty))
+          const LinearProgressIndicator(minHeight: 2),
+        if (_artError.isNotEmpty)
+          _status(_artError, error: true)
+        else if (tiles.isNotEmpty)
+          EditionGrid(children: tiles)
+        else if (!_artLoading && !_loading)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              onPressed: () => widget.onGo(link),
+              child: SiteText(_selection == 'articles' ? '主舞台' : '月读画廊'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _quickPost() {
+    final p = SitePalette.of(context);
+    final signed = c.account != null && !c.sessionExpired;
+    final hint = siteTranslate(context, '在月读广场分享近况…');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.line),
+      ),
+      child: signed
+          ? CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.enter, control: true):
+                    _publish,
+                const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+                    _publish,
+              },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    key: const Key('hub-quick-post'),
+                    controller: _quick,
+                    enabled: !_sending,
+                    decoration: InputDecoration.collapsed(hintText: hint)
+                        .copyWith(counterText: ''),
+                    maxLines: 2,
+                    maxLength: 300,
+                    onChanged: (_) {
+                      if (_feedback.isNotEmpty) setState(() => _feedback = '');
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  ValueListenableBuilder(
+                    valueListenable: _quick,
+                    builder: (context, value, _) => Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        Text(
+                          '${value.text.characters.length} / 300',
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                        ),
+                        if (value.text.isEmpty)
+                          TextButton.icon(
+                            icon: const SiteIcon('image', size: 16),
+                            onPressed: () => widget.onGo('/plaza?compose=1'),
+                            label: const SiteText('发动态'),
+                          ),
+                        FilledButton.icon(
+                          onPressed: _sending || value.text.trim().isEmpty
+                              ? null
+                              : _publish,
+                          icon: const SiteIcon('send', size: 15),
+                          label: const SiteText('快速留言'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_feedback.isNotEmpty)
+                    Semantics(liveRegion: true, child: SiteText(_feedback)),
+                ],
+              ),
+            )
+          : Row(
+              children: [
+                const SiteIcon('message', size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(hint, style: TextStyle(color: p.muted)),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FilledButton(
+                    onPressed: () =>
+                        widget.onGo(editionLoginPath('/hub#under-the-moon')),
+                    child: const SiteText('快速留言'),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _flowView() {
+    final p = SitePalette.of(context);
+    final messages = rowsOf(_data['messages']);
+    final tabs = EditionTabs(
+      labels: const {'all': '全部', 'articles': '文章', 'messages': '广场'},
+      value: _flow,
+      onChanged: (f) => setState(() => _flow = f),
+    );
+    final articles = stories;
+    return Column(
+      key: _feed,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) => box.maxWidth < 330
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const EditionLabel('月读动态', 'message'),
+                    const SizedBox(height: 10),
+                    tabs,
+                  ],
+                )
+              : Row(
+                  children: [
+                    const Expanded(child: EditionLabel('月读动态', 'message')),
+                    Flexible(flex: 2, child: tabs),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 16),
+        if (_flow != 'articles') _quickPost(),
+        if (_flow != 'messages') ...[
+          for (final article in articles.take(_flow == 'all' ? 2 : 5))
+            EditionStoryRow(article, home: true),
+          if (!_loading && articles.isEmpty)
+            TextButton(
+              onPressed: () => widget.onGo('/editor'),
+              child: const SiteText('写文章'),
+            ),
+        ],
+        if (_flow != 'articles')
+          for (final message in messages.take(_flow == 'all' ? 2 : 3))
+            InkWell(
+              onTap: () => widget.onGo('/plaza#msg-${message["id"]}'),
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: p.line)),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SiteAvatar(
+                      value: textOf(message, 'avatar'),
+                      site: c.settings.siteUrl,
+                      name: userDisplayName(message, prefix: 'author'),
+                      size: 34,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  userDisplayName(message, prefix: 'author'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                dateText(message['created_at']),
+                                style: TextStyle(fontSize: 12, color: p.muted),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            textOf(message, 'content'),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(height: 1.65, color: p.ink),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () =>
+              widget.onGo(_flow == 'articles' ? '/stage' : '/plaza'),
+          label: SiteText(_flow == 'articles' ? '全部文章' : '前往月读广场'),
+          icon: const SiteIcon('arrowRight', size: 17),
+          iconAlignment: IconAlignment.end,
+        ),
+      ],
+    );
+  }
+
+  Widget _places() {
+    final p = SitePalette.of(context);
+    final pixel = mapOf(_data['pixel']);
+    final art = SeasonalArt(p.season);
+    final id = _tide + 1, pixelId = Uri.encodeComponent(textOf(pixel, 'id'));
+    final version = Uri.encodeComponent(
+      '${pixel["updated_at"] ?? pixel["created_at"] ?? pixel["id"]}',
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EditionLabel('漫游月读', 'compass', color: p.warning),
+        const SizedBox(height: 20),
+        EditionLinkCard(
+          key: const Key('hub-tide'),
+          title: editionText(context, tideTitles[_tide]),
+          kicker:
+              '${siteTranslate(context, "潮镜漫游")} · ${id.toString().padLeft(2, "0")}',
+          art: Image.asset(
+            'assets/edition/tide/tide-stop-$id.webp',
+            fit: BoxFit.cover,
+            cacheWidth: 840,
+          ),
+          onTap: () async {
+            try {
+              if (await openSiteLink(
+                c.settings.siteUrl,
+                'https://yachiyo.hk/roam/#$id',
+              )) {
+                return;
+              }
+            } catch (_) {}
+            if (mounted) editionMessage(context, '链接打开失败');
+          },
+        ),
+        const SizedBox(height: 14),
+        EditionLinkCard(
+          title: siteTranslate(context, '月光像素工坊'),
+          kicker: 'Pixel studio',
+          onTap: () => widget.onGo('/pixel'),
+          art: pixel['pixels_base64'] != null || pixel['pixels'] != null
+              ? HubPixelPreview(artwork: pixel)
+              : EditionArtwork(
+                  site: c.settings.siteUrl,
+                  fallback: art.pixel,
+                  url: pixelId.isEmpty
+                      ? ''
+                      : '/api/pixel-art/$pixelId/image.png?v=$version',
+                ),
+        ),
+        const SizedBox(height: 26),
+        const EditionLabel('与八千代聊天', 'moon'),
+        const SizedBox(height: 14),
+        TextField(
+          key: const Key('hub-room-draft'),
+          controller: _greeting,
+          maxLength: 2000,
+          textInputAction: TextInputAction.go,
+          onSubmitted: _enter,
+          decoration: InputDecoration(
+            counterText: '',
+            hintText: tr(
+              '和八千代说点什么…',
+              'Say something to Yachiyo…',
+              '八千代に話しかけて…',
+            ),
+            prefixIcon: const Padding(
+              padding: EdgeInsets.all(14),
+              child: SiteIcon('message', size: 20),
+            ),
+            suffixIcon: Padding(
+              padding: const EdgeInsets.all(5),
+              child: IconButton.filled(
+                onPressed: () => _enter(_greeting.text),
+                tooltip: tr(
+                  '带着这句话进入房间',
+                  'Enter the room with your message',
+                  'メッセージを持って部屋へ',
+                ),
+                icon: const SiteIcon('arrowRight', size: 20),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final text in [
+              tr('今天好吗？', 'How are you?', '今日はどう？'),
+              tr('聊聊天吧', 'Let’s chat', 'お話ししよう'),
+              tr('鼓励我吧', 'Cheer me on', '応援して'),
+            ])
+              OutlinedButton.icon(
+                onPressed: () => _enter(text),
+                label: Text(text, style: const TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                ),
+                icon: const SiteIcon('arrowUpRight', size: 13),
+                iconAlignment: IconAlignment.end,
+              ),
+          ],
+        ),
+        if (announcementContent(_settings).isNotEmpty) ...[
+          const SizedBox(height: 18),
+          _announcement(),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final item in const [
+              ('/gallery', '图库'),
+              ('/game', '游戏中心'),
+              ('/drift', '星海来信'),
+            ])
+              TextButton.icon(
+                key: item.$1 == '/drift' ? const Key('hub-letter') : null,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                ),
+                onPressed: () => widget.onGo(item.$1),
+                iconAlignment: IconAlignment.end,
+                icon: const SiteIcon('arrowUpRight', size: 15),
+                label: SiteText(item.$2),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -586,7 +856,7 @@ class _HubPageState extends State<HubPage> with WidgetsBindingObserver {
           children: [
             Flexible(
               child: SiteText(
-                '站内公告',
+                '月读公告',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11, color: RoomStyle(context).muted),

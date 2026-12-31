@@ -1,4 +1,10 @@
 import 'dart:math' as math;
+import 'dart:convert';
+import 'dart:io' show zlib;
+
+import 'pixel_starter.dart';
+export 'pixel_starter.dart'
+    show pixelPresetPalette, pixelBackgroundPresets, pixelStudioColors;
 
 import 'package:flutter/foundation.dart';
 
@@ -8,20 +14,6 @@ enum PixelTool { brush, eraser, fill, picker, move }
 
 const maxPixelBrushSize = 8;
 
-const pixelPresetPalette = [
-  '#0b1020',
-  '#ffffff',
-  '#aef2ff',
-  '#7b8cf6',
-  '#a481ff',
-  '#ff9aba',
-  '#f1d98e',
-  '#9ee2cf',
-  '#263044',
-  '#e85f9b',
-  '#56bfe8',
-  '#647086',
-];
 const pixelCanvasPresets = [
   (32, 18),
   (48, 27),
@@ -394,22 +386,35 @@ class PixelDocument extends ChangeNotifier {
     }
   }
 
-  void moonExample() {
-    _pushHistory();
-    pixels = List.filled(width * height, -1);
-    final cx = width * .5, cy = height * .5, radius = height * .33;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius &&
-            (x - cx - radius * .5) * (x - cx - radius * .5) +
-                    (y - cy + radius * .3) * (y - cy + radius * .3) >
-                radius * radius) {
-          pixels[y * width + x] = 6;
-        }
-      }
-    }
-    background = '#0b1020';
-    _changed();
+  static final _moon = zlib.decode(base64Decode(pixelMoonCells));
+  void moonExample({bool initial = false}) {
+    load(
+      PixelSnapshot(
+        width: 192,
+        height: 108,
+        palette: pixelMoonPalette,
+        pixels: _moon,
+        background: background,
+      ),
+      history: !initial,
+    );
+    chooseTool(PixelTool.brush);
+  }
+
+  bool get stroking => _beforeStroke != null;
+  void startCanvas(int w, int h, {bool resetPalette = false}) {
+    if (!pixelCanvasPresets.contains((w, h))) throw const ApiFailure('画布尺寸不兼容');
+    load(
+      PixelSnapshot(
+        width: w,
+        height: h,
+        palette: resetPalette ? pixelPresetPalette : palette,
+        pixels: List.filled(w * h, -1),
+        background: background,
+      ),
+      history: true,
+    );
+    chooseTool(PixelTool.brush);
   }
 
   /// Quantization matches the site's 32-channel-step image conversion.

@@ -61,6 +61,50 @@ void main() {
   final overrides = HttpOverrides.current;
   setUp(() => HttpOverrides.global = null);
   tearDown(() => HttpOverrides.global = overrides);
+
+  test(
+    'memory status and retry respect the fixture server processing mode',
+    () async {
+      expect(Uri.parse(fixture).host, anyOf('localhost', '127.0.0.1', '::1'));
+      final room = await fixtureRoom();
+      await room.login('reply-writer', 'mem0-test-password');
+      final status =
+          (await room.workspace.request(
+                'GET',
+                '/api/room/memory/status',
+              ))['data']
+              as Map;
+      expect(status['scope'], 'per-user');
+      expect(status['vectorSync'], contains('failed'));
+      expect(status['vectorSync'], contains('pending'));
+      final response = await room.workspace.request(
+        'POST',
+        '/api/room/memory/vector-sync',
+        {'limit': 500},
+      );
+      expect(response['data']['sync'], isA<Map>());
+      final retry = room.workspace.request(
+        'POST',
+        '/api/room/memory/local/retry',
+      );
+      if (status['localIntelligence'] == null) {
+        await expectLater(
+          retry,
+          throwsA(
+            isA<ApiFailure>().having(
+              (failure) => failure.status,
+              'status',
+              409,
+            ),
+          ),
+        );
+      } else {
+        expect((await retry)['data'], containsPair('indexed', isA<num>()));
+      }
+    },
+    skip: !enabled,
+  );
+
   test(
     'latest original backend imports edited local copies, keeps zero scores and preserves cloud edits/deletions on retry',
     () async {

@@ -1,8 +1,19 @@
 import '../../core/site_localization.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+
+import 'two_factor.dart';
+import 'edition_widgets.dart';
+import 'edition_data.dart';
+import '../../core/site_theme.dart';
 
 import 'package:flutter/material.dart';
+
+import 'appearance_picker.dart';
+import '../../core/app_theme_controller.dart';
 
 import '../../core/models.dart';
 import '../../core/site_client.dart';
@@ -13,6 +24,25 @@ import 'google_auth.dart';
 import 'site_widgets.dart';
 import 'site_icon.dart';
 import '../room/room_style.dart';
+
+/// Accept only a link from the issuer of the current account.
+String? registrationProof(String value, String site, {bool internal = false}) {
+  final uri = Uri.tryParse(value.trim());
+  if (uri == null || uri.path != '/register' || uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  if (uri.hasScheme || uri.hasAuthority) {
+    if (!['http', 'https'].contains(uri.scheme) ||
+        !uri.hasAuthority ||
+        uri.origin != endpointUri(site).origin) {
+      return null;
+    }
+  } else if (!internal) {
+    return null;
+  }
+  return RegExp(r'^verify=([A-Za-z0-9_-]{1,512})$')
+      .firstMatch(uri.fragment)?[1];
+}
 
 typedef QQAuthorize = Future<QQAuthGrant?> Function(
   BuildContext context,
@@ -90,6 +120,19 @@ Future<bool> showNativeQQBinding(
 
 class _NativeAuthPageState extends State<NativeAuthPage> {
   final _form = GlobalKey<FormState>();
+  final _factorCode = TextEditingController();
+  String _registrationToken = '', _verifiedEmail = '', _factorOwner = '';
+  String _registrationMethod = 'code';
+  SiteLoginChallenge? _step;
+  bool _inlineFactor = false;
+  bool get _registering => _mode == 'register' && !qq;
+  bool get _confirmed =>
+      _registering &&
+      _registrationToken.isNotEmpty &&
+      _verifiedEmail == _email.text.trim().toLowerCase();
+  bool get _factorStep =>
+      _step != null || _grant?.transport.hasFactorStep == true;
+  bool get _link => _registering && _registrationMethod == 'link';
   final _name = TextEditingController(),
       _email = TextEditingController(),
       _password = TextEditingController(),
@@ -112,7 +155,9 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
   Uri get route => Uri.parse(widget.path);
   String get redirect =>
       sanitizeAuthRedirect(route.queryParameters['redirect']);
-  String get title => _grant != null
+  String get title => _factorStep
+      ? '二次验证'
+      : _grant != null
       ? (_qqMode == 'email' ? '绑定邮箱' : '$providerName 登录确认')
       : switch (_mode) {
           'register' => '创建账号',
@@ -132,7 +177,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
   bool get qq => _grant != null;
   bool get needsCode => qq
       ? _qqMode == 'email' || (_qqMode == 'bind' && _bindMethod == 'code')
-      : _mode != 'password';
+      : _mode != 'password' && !_link && !_confirmed;
   bool get needsPassword => qq
       ? (_qqMode == 'email' && !githubExisting) ||
             (_qqMode == 'bind' && _bindMethod == 'password')
@@ -181,6 +226,14 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
               route.queryParameters['forgot'] == '1')
         ? 'reset'
         : 'password';
+    if (_registering && route.fragment.isNotEmpty) {
+      final path = widget.path;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.path == path) {
+          _checkRegistration(path, internal: true);
+        }
+      });
+    }
     final oauthError = route.queryParameters['oauth_error'];
     if (oauthError != null) {
       _message = qqOAuthErrors[oauthError] ?? 'QQ 登录失败，请重新授权';
@@ -197,6 +250,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.path != widget.path) {
       _generation++;
+      _clearProof();
       _clearQQ();
       _message = '';
       _failure = false;
@@ -211,6 +265,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
     if (origin == _origin) return;
     _origin = origin;
     _generation++;
+    _clearProof();
     _clearQQ();
     for (final field in [_name, _email, _password, _confirm, _code, _qqName]) {
       field.clear();
@@ -222,6 +277,114 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         _failure = true;
       });
     }
+  }
+
+  void _forgetRegistration() {
+    _registrationToken = _verifiedEmail = '';
+    _registrationMethod = 'code';
+  }
+
+  Future<void> _checkRegistration(String value, {bool internal = false}) async {
+    if (_busy || !_registering) return;
+    final token = registrationProof(
+      value,
+      c.settings.siteUrl,
+      internal: internal,
+    );
+    if (token == null) {
+      setState(() {
+        _failure = true;
+        _message = '确认链接无效或已过期，请重新发送';
+      });
+      return;
+    }
+    final request = ++_generation, owner = c.scope;
+    setState(() {
+      _message = '';
+      _busy = true;
+    });
+    try {
+      final response = await (c.site as SiteDataService).request(
+        c.settings.siteUrl,
+        'POST',
+        '/api/auth/register-link',
+        {'token': token},
+      );
+      if (!mounted || request != _generation || owner != c.scope) return;
+      final email = textOf(
+        mapOf(response['data']),
+        'email',
+      ).trim().toLowerCase();
+      if (!validEmail(email)) throw const ApiFailure('确认链接无效或已过期，请重新发送');
+      if (_email.text.trim().isNotEmpty &&
+          _email.text.trim().toLowerCase() != email) {
+        _name.clear();
+        _password.clear();
+        _confirm.clear();
+      }
+      setState(() {
+        _code.clear();
+        _verifiedEmail = _email.text = email;
+        _registrationMethod = 'link';
+        _registrationToken = token;
+        _failure = false;
+        _message = '邮箱已确认';
+      });
+    } catch (e) {
+      if (mounted && request == _generation) {
+        setState(() {
+          _failure = true;
+          _message = '$e';
+        });
+      }
+    } finally {
+      if (mounted && request == _generation) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pasteRegistration() async {
+    try {
+      final value = await Clipboard.getData(Clipboard.kTextPlain);
+      if (mounted) await _checkRegistration(value?.text ?? '');
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _failure = true;
+          _message = '无法读取剪贴板，请使用邮箱验证码';
+        });
+      }
+    }
+  }
+
+  void _clearProof() {
+    _factorCode.clear();
+    _inlineFactor = false;
+    final step = _step;
+    _step = null;
+    if (step != null) unawaited(step.cancel());
+    _factorOwner = '';
+    _forgetRegistration();
+  }
+
+  Future<void> _cancelStep() async {
+    if (_busy) return;
+    final transport = _grant?.transport;
+    if (transport != null && transport.hasFactorStep) {
+      setState(() => _busy = true);
+      try {
+        await transport.request('POST', '/api/auth/two-factor/cancel');
+      } catch (_) {
+        /* Browser grants also expire on their own. */
+      }
+      if (!mounted) return;
+    }
+    setState(() {
+      _clearProof();
+      _clearQQ();
+      _busy = false;
+      _message = '';
+      _failure = false;
+    });
   }
 
   String get referralKey => 'pending-referral:$_origin';
@@ -276,6 +439,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
       if (value == 'reset' && _name.text.trim().contains('@')) {
         _email.text = _name.text.trim();
       }
+      _clearProof();
       _mode = value;
       _message = '';
       _failure = false;
@@ -330,7 +494,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
       );
       _startCountdown();
       setState(() {
-        _message = '验证码已发送，请查看邮箱';
+        _message = _registering ? '邮件已发送，可输入验证码或点击邮件里的确认链接。' : '验证码已发送，请查看邮箱';
         _failure = false;
       });
     } catch (e) {
@@ -381,6 +545,8 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         throw const ApiFailure('QQ 授权站点不匹配');
       }
       _grant = grant;
+      _factorOwner = c.scope;
+      if (grant.transport.hasFactorStep) return;
       if (grant.ticket.isEmpty) {
         await _finishQQ(grant, {'redirect': grant.redirect});
         return;
@@ -440,7 +606,19 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
   }
 
   Future<void> _submit() async {
-    if (_busy || !_form.currentState!.validate()) return;
+    if (_busy || !_form.currentState!.validate() || _link && !_confirmed) {
+      return;
+    }
+    if ((_factorStep || _inlineFactor || qq) && _factorOwner != c.scope) {
+      await _cancelStep();
+      if (mounted) {
+        setState(() {
+          _message = '账号已切换，请重新登录';
+          _failure = true;
+        });
+      }
+      return;
+    }
     final ticket = ++_generation;
     setState(() {
       _busy = true;
@@ -448,6 +626,37 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
       _failure = false;
     });
     try {
+      if (_factorStep) {
+        final body = {'twoFactorCode': _factorCode.text.trim()};
+        if (_grant != null) {
+          final grant = _grant!;
+          final result = await grant.transport.request(
+            'POST',
+            '/api/auth/two-factor/complete',
+            body,
+          );
+          if (mounted && ticket == _generation) {
+            await _finishQQ(grant, mapOf(result['data']));
+          }
+        } else {
+          await c.login(
+            '',
+            '',
+            credentials: body,
+            authPath: '/api/auth/two-factor/complete',
+            challenge: _step,
+          );
+          if (!mounted || ticket != _generation) return;
+          _step = null;
+          _factorCode.clear();
+          await _claimInvite();
+          if (mounted && ticket == _generation) {
+            widget.onAuthenticated?.call();
+            widget.onGo(redirect);
+          }
+        }
+        return;
+      }
       if (qq) {
         final grant = _grant!;
         final body = <String, dynamic>{'ticket': grant.ticket};
@@ -469,6 +678,7 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         } else {
           body['username'] = _qqName.text.trim();
         }
+        if (_inlineFactor) body['twoFactorCode'] = _factorCode.text.trim();
         final response = await grant.transport.request('POST', path, body);
         if (!mounted || ticket != _generation) return;
         await _finishQQ(grant, mapOf(response['data']));
@@ -477,13 +687,17 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
           'register' => {
             'username': _name.text.trim(),
             'email': _email.text.trim(),
-            'emailCode': _code.text.trim(),
+            if (_confirmed)
+              'registrationToken': _registrationToken
+            else
+              'emailCode': _code.text.trim(),
             'password': _password.text,
           },
           'reset' => {
             'email': _email.text.trim(),
             'emailCode': _code.text.trim(),
             'newPassword': _password.text,
+            if (_inlineFactor) 'twoFactorCode': _factorCode.text.trim(),
             'redirect': redirect,
           },
           'code' => {
@@ -517,9 +731,28 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
     } catch (e) {
       if (mounted && ticket == _generation) {
         setState(() {
-          _message = '$e';
-          _failure = true;
+          _factorCode.clear();
+          if (e is SiteLoginChallenge) {
+            _step = e;
+            _factorOwner = c.scope;
+            _password.clear();
+            _code.clear();
+            _failure = false;
+            _message = '';
+          } else {
+            if (e is ApiFailure &&
+                e.status == 428 &&
+                !_factorStep &&
+                (qq || _mode == 'reset')) {
+              _inlineFactor = true;
+              _factorOwner = c.scope;
+            }
+            _message = '$e';
+            _failure = true;
+          }
         });
+      } else if (e is SiteLoginChallenge) {
+        unawaited(e.cancel());
       }
     } finally {
       if (mounted && ticket == _generation) setState(() => _busy = false);
@@ -543,134 +776,263 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
     bool email = false,
     int? maxLength,
     List<String>? autofill,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SiteText(
-          label,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+  }) {
+    final login = !qq && !_factorStep && !_registering && _mode != 'reset';
+    final showForgot = login && (key == 'password' || key == 'code');
+    final sendInRow =
+        (key == 'email' && (needsCode || (_link && !_confirmed))) ||
+        (key == 'code' && needsCode && (login || (qq && _qqMode == 'bind')));
+    final control = TextFormField(
+      key: Key('auth-$key'),
+      controller: field,
+      enabled: !_busy,
+      readOnly: key == 'email' && _confirmed,
+      validator: (value) {
+        final message = validator?.call(value);
+        return message == null ? null : siteTranslate(context, message);
+      },
+      obscureText: secret && !_showPassword,
+      maxLength: maxLength,
+      autofillHints: autofill,
+      onChanged: (_) => setState(() {}),
+      textInputAction:
+          !qq &&
+              ((_mode == 'password' && key == 'password') ||
+                  (_mode == 'code' && key == 'code'))
+          ? TextInputAction.done
+          : TextInputAction.next,
+      onFieldSubmitted: (_) {
+        if (!qq &&
+            ((_mode == 'password' && key == 'password') ||
+                (_mode == 'code' && key == 'code'))) {
+          _submit();
+        }
+      },
+      keyboardType: email
+          ? TextInputType.emailAddress
+          : key == 'code'
+          ? TextInputType.number
+          : TextInputType.text,
+      style: const TextStyle(fontSize: 16),
+      decoration: InputDecoration(
+        counterText: '',
+        prefixIconColor: SitePalette.of(context).muted,
+        suffixIconColor: SitePalette.of(context).muted,
+        enabledBorder: OutlineInputBorder(
+          borderSide: BorderSide(color: SitePalette.of(context).line),
+          borderRadius: BorderRadius.circular(12),
         ),
-        const SizedBox(height: 8),
-        TextFormField(
-          key: Key('auth-$key'),
-          controller: field,
-          enabled: !_busy,
-          validator: (value) {
-            final message = validator?.call(value);
-            return message == null ? null : siteTranslate(context, message);
-          },
-          obscureText: secret && !_showPassword,
-          maxLength: maxLength,
-          autofillHints: autofill,
-          onChanged: (_) => setState(() {}),
-          textInputAction:
-              !qq &&
-                  ((_mode == 'password' && key == 'password') ||
-                      (_mode == 'code' && key == 'code'))
-              ? TextInputAction.done
-              : TextInputAction.next,
-          onFieldSubmitted: (_) {
-            if (!qq &&
-                ((_mode == 'password' && key == 'password') ||
-                    (_mode == 'code' && key == 'code'))) {
-              _submit();
-            }
-          },
-          keyboardType: email
-              ? TextInputType.emailAddress
-              : key == 'code'
-              ? TextInputType.number
-              : TextInputType.text,
-          style: const TextStyle(fontSize: 16),
-          decoration: InputDecoration(
-            hintText: siteTranslate(
-              context,
-              label == '用户名 / 邮箱'
-                  ? '请输入用户名或邮箱'
-                  : secret
-                  ? '请输入密码'
-                  : label,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 12,
-            ),
-            isDense: true,
-            prefixIcon: Padding(
-              padding: const EdgeInsets.all(13),
-              child: SiteIcon(
-                secret
-                    ? 'lock'
-                    : email
-                    ? 'mail'
-                    : key == 'code'
-                    ? 'keyRound'
-                    : 'user',
-                size: 18,
-              ),
-            ),
-            suffixIcon: secret
-                ? IconButton(
-                    tooltip: siteTranslate(
-                      context,
-                      _showPassword ? '隐藏密码' : '显示密码',
-                    ),
-                    onPressed: () =>
-                        setState(() => _showPassword = !_showPassword),
-                    icon: SiteIcon(_showPassword ? 'eyeOff' : 'eye', size: 18),
-                  )
-                : null,
+        focusedBorder: OutlineInputBorder(
+          borderSide: BorderSide(
+            color: SitePalette.of(context).accent,
+            width: 2,
+          ),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        hintText: siteTranslate(context, switch (key) {
+          'name' when _registering => '请输入用户名',
+          'name' when label == '邮箱' => '请输入邮箱',
+          'email' => '请输入邮箱',
+          'name' => '请输入用户名或邮箱',
+          'code' => '请输入 6 位验证码',
+          'confirm' => '请再次输入密码',
+          _ => secret ? '请输入密码' : label,
+        }),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 13,
+        ),
+        isDense: true,
+        prefixIcon: Padding(
+          padding: const EdgeInsets.all(13),
+          child: SiteIcon(
+            secret
+                ? 'lock'
+                : email
+                ? 'mail'
+                : key == 'code'
+                ? 'keyRound'
+                : 'user',
+            size: 18,
           ),
         ),
-      ],
-    ),
-  );
-  String? _required(String? value) =>
-      (value ?? '').trim().isEmpty ? '请填写此项' : null;
-  Widget _methods(String value, ValueChanged<String> change) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: RoomStyle(context).soft,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: RoomStyle(context).line),
+        suffixIcon: secret
+            ? IconButton(
+                tooltip: siteTranslate(
+                  context,
+                  _showPassword ? '隐藏密码' : '显示密码',
+                ),
+                onPressed: () => setState(() => _showPassword = !_showPassword),
+                icon: SiteIcon(_showPassword ? 'eyeOff' : 'eye', size: 18),
+              )
+            : null,
       ),
-      child: LayoutBuilder(
-        builder: (context, box) => Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            for (final entry in {'password': '密码登录', 'code': '验证码登录'}.entries)
-              SizedBox(
-                width: MediaQuery.textScalerOf(context).scale(13) > 22
-                    ? box.maxWidth
-                    : (box.maxWidth - 4) / 2,
-                child: ChoiceChip(
-                  label: Center(child: SiteText(entry.value)),
-                  selected: value == entry.key,
-                  selectedColor: RoomStyle(context).palette.primary,
-                  backgroundColor: RoomStyle(context).surface,
-                  labelStyle: TextStyle(
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: login ? 24 : 17),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SiteText(
+                  label,
+                  style: const TextStyle(
                     fontSize: 13,
-                    color: value == entry.key
-                        ? Colors.white
-                        : RoomStyle(context).ink,
+                    fontWeight: FontWeight.w600,
                   ),
-                  showCheckmark: false,
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onSelected: _busy ? null : (_) => change(entry.key),
                 ),
               ),
-          ],
+              if (showForgot)
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(40, 30),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _busy ? null : () => _changeMode('reset'),
+                      child: const SiteText(
+                        '忘记密码',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (!sendInRow)
+            control
+          else
+            LayoutBuilder(
+              builder: (ctx, box) {
+                final button = TextButton(
+                  key: const Key('auth-send-code'),
+                  onPressed: _busy || cooldown > 0 ? null : _sendCode,
+                  style: TextButton.styleFrom(
+                    side: BorderSide(color: SitePalette.of(context).line),
+                    foregroundColor: SitePalette.of(context).ink,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    minimumSize: const Size(40, 44),
+                  ),
+                  child: SiteText(
+                    cooldown > 0
+                        ? siteTr(
+                            context,
+                            'nativeAuthResendSeconds',
+                            fallback: '{count}s 后重发',
+                            params: {'count': cooldown},
+                          )
+                        : _link
+                        ? '发送链接'
+                        : '发送验证码',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                );
+                if (box.maxWidth < 310 ||
+                    MediaQuery.textScalerOf(ctx).scale(14) > 18) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [control, const SizedBox(height: 8), button],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: control),
+                    const SizedBox(width: 9),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth * .43),
+                      child: button,
+                    ),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  String? _required(String? value) =>
+      (value ?? '').trim().isEmpty ? '请填写此项' : null;
+  Widget _methods(
+    String value,
+    ValueChanged<String> change, {
+    Map<String, String> labels = const {'password': '密码登录', 'code': '验证码登录'},
+  }) {
+    final p = SitePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.line)),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 30,
+            children: [
+              for (final item in labels.entries)
+                Semantics(
+                  selected: value == item.key,
+                  button: true,
+                  child: InkWell(
+                    key: Key('auth-method-${item.key}'),
+                    onTap: _busy ? null : () => change(item.key),
+                    child: Stack(
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 46),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            child: SiteText(
+                              item.value,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: value == item.key
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: value == item.key ? p.ink : p.muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (value == item.key)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: 3,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(gradient: p.rainbow),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
   List<Widget> _fields() => [
+    if (_registering && !_confirmed) ...[
+      _methods(_registrationMethod, (method) {
+        if (_busy) return;
+        setState(() {
+          _registrationMethod = method;
+          _message = '';
+          _code.clear();
+        });
+      }, labels: const {'code': '邮箱验证码', 'link': '邮件链接'}),
+    ],
     if (qq && _qqMode.isEmpty) const LinearProgressIndicator(),
     if (qq && _qqProfile.isNotEmpty) ...[
       SiteAvatar(
@@ -729,8 +1091,8 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         'name',
         _name,
         (!qq && _mode == 'register')
-            ? '用户名'
-            : ((qq ? _bindMethod : _mode) == 'code' ? '邮箱' : '用户名 / 邮箱'),
+            ? '登录用户名'
+            : ((qq ? _bindMethod : _mode) == 'code' ? '邮箱' : '用户名或邮箱'),
         autofill: const [AutofillHints.username],
         validator: (value) {
           if ((!qq && _mode == 'code') || (qq && _bindMethod == 'code')) {
@@ -763,6 +1125,37 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         autofill: const [AutofillHints.email],
         validator: _emailValidation,
       ),
+    if (_confirmed)
+      TextButton.icon(
+        icon: const SiteIcon('check', size: 16),
+        label: const SiteText('更换邮箱'),
+        onPressed: _busy
+            ? null
+            : () => setState(() {
+                _forgetRegistration();
+                _email.clear();
+                _message = '';
+              }),
+      ),
+    if (_link && !_confirmed) ...[
+      Wrap(
+        spacing: 6,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('auth-paste-link'),
+            icon: const SiteIcon('link', size: 16),
+            onPressed: _busy ? null : _pasteRegistration,
+            label: const SiteText('粘贴确认链接'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      const SiteText(
+        '点击邮件里的按钮即可确认邮箱。跨设备时，可在打开链接的设备继续注册，或回到这里输入同一封邮件里的验证码。',
+        style: TextStyle(fontSize: 13, height: 1.6),
+      ),
+      const SizedBox(height: 16),
+    ],
     if (needsCode) ...[
       _field(
         'code',
@@ -774,30 +1167,12 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
             ? null
             : '请输入 6 位邮箱验证码',
       ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton(
-          key: const Key('auth-send-code'),
-          onPressed: _busy || cooldown > 0 ? null : _sendCode,
-          child: SiteText(
-            cooldown > 0
-                ? siteTr(
-                    context,
-                    'nativeAuthResendSeconds',
-                    fallback: '{count}s 后重发',
-                    params: {'count': cooldown},
-                  )
-                : '发送验证码',
-          ),
-        ),
-      ),
-      const SizedBox(height: 16),
     ],
     if (needsPassword)
       _field(
         'password',
         _password,
-        newPassword ? '新密码' : '密码',
+        newPassword && !_registering ? '新密码' : '密码',
         secret: true,
         autofill: [
           newPassword ? AutofillHints.newPassword : AutofillHints.password,
@@ -830,6 +1205,8 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
   void dispose() {
     _generation++;
     _timer?.cancel();
+    _clearProof();
+    _factorCode.dispose();
     c.removeListener(_originChanged);
     _grant?.transport.dispose();
     for (final field in [_name, _email, _password, _confirm, _code, _qqName]) {
@@ -840,113 +1217,159 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
 
   Widget _providerButtons() => LayoutBuilder(
     builder: (context, box) {
-      final qqButton = OutlinedButton.icon(
-        key: const Key('auth-qq'),
-        onPressed: _busy ? null : _startQQ,
-        icon: Image.asset(
-          'assets/images/qq-login.png',
-          width: 20,
-          height: 20,
-          excludeFromSemantics: true,
-        ),
-        label: const SiteText(
-          'QQ 登录',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        ),
-      );
-      final github = OutlinedButton.icon(
-        key: const Key('auth-github'),
-        onPressed: _busy ? null : () => _startQQ('github'),
-        icon: const SiteIcon('github', size: 20),
-        label: const SiteText(
-          'GitHub 登录',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        ),
-      );
-      final google = OutlinedButton.icon(
-        key: const Key('auth-google'),
-        onPressed: _busy ? null : () => _startQQ('google'),
-        icon: const Icon(Icons.account_circle_outlined, size: 20),
-        label: const SiteText('Google 登录'),
-      );
-      return Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [qqButton, github, google],
+      final dense = box.maxWidth < 370;
+
+      return Row(
+        children: [
+          for (final (id, label, icon) in [
+            (
+              'qq',
+              'QQ',
+              Image.asset(
+                'assets/images/qq-login.png',
+                width: 18,
+                height: 18,
+                excludeFromSemantics: true,
+              ),
+            ),
+            ('github', 'GitHub', const SiteIcon('github', size: 18)),
+            (
+              'google',
+              'Google',
+              Image.asset(
+                'assets/edition/account/google-login.png',
+                width: 18,
+                height: 18,
+                excludeFromSemantics: true,
+              ),
+            ),
+          ]) ...[
+            if (id != 'qq') const SizedBox(width: 8),
+            Expanded(
+              child: Tooltip(
+                message: siteTranslate(context, '$label 登录'),
+                child: OutlinedButton(
+                  key: Key('auth-$id'),
+                  onPressed: _busy ? null : () => _startQQ(id),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      icon,
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            style: TextStyle(fontSize: dense ? 12 : 13),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       );
     },
   );
-
-  Widget _authCard() => SiteCard(
-    padding: const EdgeInsets.all(22),
-    child: AutofillGroup(
+  int _portrait = 0;
+  Widget _authCard() {
+    final register = _registering;
+    final login = !qq && !_factorStep && !register && _mode != 'reset';
+    final alternate = register ? '/login' : '/register';
+    return AutofillGroup(
       child: Form(
         key: _form,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const SiteIcon('moon', size: 14),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    qq ? 'OAUTH' : 'TSUKUYOMI GATE',
-                    style: const TextStyle(fontSize: 10, letterSpacing: 1.2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: EditionTitle(
+                title,
+                _factorStep
+                    ? 'Verify'
+                    : qq
+                    ? 'OAuth'
+                    : register
+                    ? 'Sign Up'
+                    : _mode == 'reset'
+                    ? 'Recover'
+                    : 'Sign In',
+                size: MediaQuery.sizeOf(context).width < 768
+                    ? 30
+                    : (MediaQuery.sizeOf(context).width * .031625).clamp(
+                        32,
+                        43,
+                      ),
+              ),
+            ),
+            if (register || login)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SiteText(
+                    register ? '已有账号？' : '还没有账号？',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: RoomStyle(context).muted,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SiteText(
-              title,
-              style: const TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                height: 1.1,
+                  TextButton.icon(
+                    key: const Key('auth-alternate'),
+                    iconAlignment: IconAlignment.end,
+                    icon: const SiteIcon('arrowRight', size: 14),
+                    onPressed: _busy
+                        ? null
+                        : () => widget.onGo(_authPath(alternate)),
+                    label: SiteText(register ? '登录' : '注册月读空间'),
+                  ),
+                ],
+              )
+            else if (!_factorStep)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 14),
+                child: SiteText(qq ? '$providerName 授权与账号绑定' : '验证邮箱，重新设置密码'),
               ),
-            ),
-            const SizedBox(height: 10),
-            SiteText(
-              qq
-                  ? '$providerName 授权与账号绑定'
-                  : _mode == 'register'
-                  ? '开始记录你的月下旅程'
-                  : _mode == 'reset'
-                  ? '验证邮箱，重新设置密码'
-                  : '欢迎回来，请登录你的账号',
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.6,
-                color: RoomStyle(context).muted,
+            SizedBox(height: _factorStep ? 28 : 10),
+            if (!_factorStep) ..._fields(),
+            if (_factorStep || _inlineFactor)
+              TwoFactorField(
+                controller: _factorCode,
+                busy: _busy,
+                onSubmit: _submit,
               ),
-            ),
-            const SizedBox(height: 20),
-            ..._fields(),
-            if (!qq && (_mode == 'password' || _mode == 'code'))
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: _busy ? null : () => _changeMode('reset'),
-                  icon: const SiteIcon('keyRound', size: 14),
-                  label: const SiteText('忘记密码'),
-                ),
+            if (_message.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: nativeSiteFeedback(context, _message, error: _failure),
               ),
-            const SizedBox(height: 16),
-            FilledButton(
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              icon: const SiteIcon('arrowRight', size: 15),
+              iconAlignment: IconAlignment.end,
               key: const Key('auth-submit'),
-              onPressed: _busy || (qq && _qqMode.isEmpty) ? null : _submit,
-              child: SiteText(
+              style: FilledButton.styleFrom(minimumSize: const Size(60, 48)),
+              onPressed:
+                  _busy ||
+                      (_link && !_confirmed) ||
+                      (qq && !_factorStep && _qqMode.isEmpty)
+                  ? null
+                  : _submit,
+              label: SiteText(
                 _busy
                     ? '正在处理…'
+                    : _factorStep
+                    ? '验证并登录'
                     : qq
                     ? switch (_qqMode) {
                         'email' => '绑定邮箱并进入',
@@ -960,48 +1383,19 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
                       },
               ),
             ),
-            if (_message.isNotEmpty)
-              Semantics(
-                liveRegion: true,
-                child: nativeSiteFeedback(context, _message, error: _failure),
-              ),
-            if (!qq && _mode != 'reset') ...[
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const Expanded(child: Divider()),
-                  Flexible(
-                    flex: 4,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: SiteText(
-                        '其他方式登录',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: RoomStyle(context).muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const Expanded(child: Divider()),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _providerButtons(),
-            ],
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () => widget.onGo('/privacy'),
-              child: const SiteText('隐私政策 / Privacy policy'),
-            ),
-            if (qq || _mode == 'reset')
+            if (_factorStep)
+              TextButton(
+                onPressed: _busy ? null : _cancelStep,
+                child: const SiteText('返回普通登录'),
+              )
+            else if (qq || _mode == 'reset')
               TextButton(
                 onPressed: _busy
                     ? null
                     : () {
                         if (qq) {
                           setState(() {
+                            _clearProof();
                             _clearQQ();
                             _message = '';
                           });
@@ -1010,82 +1404,297 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
                         }
                       },
                 child: const SiteText('返回普通登录'),
-              ),
-            if (!qq)
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => widget.onGo(
-                        _authPath(_mode == 'register' ? '/login' : '/register'),
+              )
+            else ...[
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  const Expanded(child: Divider()),
+                  Flexible(
+                    flex: 2,
+                    fit: FlexFit.tight,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: SiteText(
+                        '其他方式登录',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: RoomStyle(context).muted,
+                        ),
                       ),
-                child: SiteText(_mode == 'register' ? '已有账号，去登录' : '还没有账号，去注册'),
+                    ),
+                  ),
+                  const Expanded(child: Divider()),
+                ],
               ),
-            TextButton(
-              onPressed: _busy ? null : () => widget.onGo('/hub'),
-              child: const SiteText('返回首页'),
-            ),
+              const SizedBox(height: 16),
+              _providerButtons(),
+            ],
           ],
         ),
       ),
-    ),
+    );
+  }
+
+  Widget _theme(bool mobile) {
+    if (AppThemeScope.maybeOf(context) != null) {
+      return const AppearancePicker(compact: true);
+    }
+    final p = SitePalette.of(context);
+    return IconButton(
+      onPressed: widget.onTheme,
+      tooltip: siteTranslate(context, p.dark ? '浅色模式' : '深色模式'),
+      style: IconButton.styleFrom(
+        backgroundColor: mobile ? const Color(0x88132031) : p.soft,
+        foregroundColor: mobile ? Colors.white : p.ink,
+      ),
+      icon: SiteIcon(p.dark ? 'sun' : 'moon', size: 18),
+    );
+  }
+
+  Widget _picture(bool mobile, double width, double height) {
+    final portrait = editionCast[_portrait];
+    final pad = (width * (mobile ? .06 : .072)).clamp(20.0, 64.0);
+    final small = mobile && width <= 600;
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/edition/portraits/still-${portrait.slug}.webp',
+            alignment: [
+              Alignment(0, mobile ? -.48 : -.36),
+              const Alignment(-.38, -.48),
+              const Alignment(.54, -.42),
+              const Alignment(.06, -.3),
+            ][_portrait],
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            cacheWidth:
+                (math.max(width, height * 1.78) *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .ceil()
+                    .clamp(500, 2300),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0, .24, .66, 1],
+                colors: [
+                  Color(0x751a153e),
+                  Colors.transparent,
+                  Colors.transparent,
+                  Color(0xbf130f31),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            top: mobile ? 17 + MediaQuery.paddingOf(context).top : 36,
+            left: pad,
+            child: InkWell(
+              onTap: () => widget.onGo('/hub'),
+              child: EditionBrand(
+                inverse: true,
+                small: mobile,
+                seal: false,
+                emblem: width >= 350,
+              ),
+            ),
+          ),
+          if (mobile)
+            Positioned(
+              top: 15 + MediaQuery.paddingOf(context).top,
+              right: (width * .05).clamp(12, 34),
+              child: _theme(true),
+            ),
+          Positioned(
+            left: pad,
+            right: pad,
+            bottom: mobile ? 32 : (height * .05).clamp(24.0, 55.0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          editionText(context, portrait.names),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: small ? 15 : 21,
+                          ),
+                        ),
+                        if (!small &&
+                            SiteLocaleScope.maybeOf(context)?.language != 'en')
+                          Text(
+                            portrait.names.$2,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              letterSpacing: .8,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                for (var i = 0; i < 4; i++)
+                  Semantics(
+                    selected: i == _portrait,
+                    button: true,
+                    label: editionText(context, editionCast[i].names),
+                    child: InkWell(
+                      onTap: () => setState(() => _portrait = i),
+                      child: SizedBox(
+                        width: width < 310
+                            ? 24
+                            : mobile
+                            ? 32
+                            : 40,
+                        height: 44,
+                        child: Center(
+                          child: Container(
+                            width: mobile ? 23 : 30,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: _portrait == i
+                                  ? Colors.white
+                                  : Colors.white54,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer() => Wrap(
+    alignment: WrapAlignment.center,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      TextButton(
+        onPressed: () => widget.onGo('/privacy'),
+        child: const SiteText('隐私政策'),
+      ),
+      const Text('·'),
+      TextButton(
+        onPressed: () => widget.onGo('/'),
+        child: const SiteText('返回首页'),
+      ),
+    ],
   );
 
   @override
-  Widget build(BuildContext context) => NativeSiteShell(
-    showChrome: false,
-    controller: c,
-    title: title,
-    onGo: widget.onGo,
-    onTheme: widget.onTheme,
-    child: LayoutBuilder(
-      builder: (context, box) => ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight:
-              MediaQuery.sizeOf(context).height -
-              MediaQuery.viewInsetsOf(context).bottom -
-              80,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1000),
-            child: box.maxWidth >= 980
-                ? Row(
-                    children: [
-                      SizedBox(width: 440, child: _authCard()),
-                      const SizedBox(width: 60),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'TSUKUYOMI SPACE',
-                              style: TextStyle(
-                                fontSize: 12,
-                                letterSpacing: 1.2,
-                              ),
-                            ),
-                            SizedBox(height: 20),
-                            SiteText(
-                              '月读空间',
-                              style: TextStyle(
-                                fontFamily: RoomStyle.serif,
-                                fontSize: 52,
-                              ),
-                            ),
-                            SizedBox(height: 12),
-                            SiteText('探索、记录、分享'),
-                          ],
+  Widget build(BuildContext context) {
+    final p = SitePalette.of(context);
+    final viewport = MediaQuery.sizeOf(context);
+    final mobile =
+        viewport.width <= 880 &&
+        !(viewport.width > 600 && viewport.height < 500);
+    return Scaffold(
+      backgroundColor: p.surface,
+      body: SafeArea(
+        top: !mobile,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final w = box.maxWidth, h = box.maxHeight;
+            final visualWidth = mobile ? w : math.min(w - 366, w * 1.05 / 2.05);
+            // The web header uses svh and draws the artwork behind the
+            // status bar. Keep the controls clear of any camera cutout.
+            final artHeight = w < 460 && viewport.height < 690
+                ? 155.0
+                : w <= 600
+                ? (viewport.height * .27).clamp(180.0, 241.0)
+                : (viewport.height * .33).clamp(200.0, 378.0);
+            final visualHeight = mobile
+                ? math.max(artHeight, MediaQuery.paddingOf(context).top + 144)
+                : h;
+            final form = Container(
+              width: double.infinity,
+              padding: EdgeInsets.fromLTRB(
+                mobile ? math.max(22, w * .06) : 32,
+                mobile ? (w < 460 && viewport.height < 690 ? 16 : 28) : 22,
+                mobile ? math.max(22, w * .06) : 32,
+                12,
+              ),
+              constraints: BoxConstraints(
+                minHeight: mobile ? math.max(0, h - visualHeight + 28) : h,
+              ),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: mobile
+                    ? const BorderRadius.vertical(top: Radius.circular(28))
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  if (!mobile)
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => widget.onGo('/hub'),
+                          icon: const SiteIcon('arrowLeft', size: 16),
+                          label: const SiteText('回到大厅'),
                         ),
-                      ),
-                    ],
-                  )
-                : ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    child: _authCard(),
+                        const Spacer(),
+                        _theme(false),
+                      ],
+                    ),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: mobile ? 472 : 404),
+                      child: _authCard(),
+                    ),
                   ),
-          ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _footer(),
+                  ),
+                ],
+              ),
+            );
+            return mobile
+                ? SingleChildScrollView(
+                    child: Stack(
+                      children: [
+                        _picture(true, w, visualHeight),
+                        Padding(
+                          padding: EdgeInsets.only(top: visualHeight - 28),
+                          child: form,
+                        ),
+                      ],
+                    ),
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _picture(false, visualWidth, h),
+                      Expanded(child: SingleChildScrollView(child: form)),
+                    ],
+                  );
+          },
         ),
       ),
-    ),
-  );
+    );
+  }
 }

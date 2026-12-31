@@ -251,7 +251,7 @@ void main() {
     },
   );
   test(
-    'terminal cookies survive restart and logout preserves site session',
+    'legacy single-cookie expiry still preserves the other session',
     () async {
       var phase = 0, expires = 0;
       final client =
@@ -386,7 +386,9 @@ void main() {
       expect(find.text('原生审核文章'), findsOneWidget);
       final category = find.widgetWithText(InputChip, '其他');
       expect(tester.widget<InputChip>(category).onDeleted, isNull);
-      await tester.tap(find.widgetWithText(ChoiceChip, '留言审核'));
+      final messages = find.byKey(const Key('moderation-messages'));
+      await tester.ensureVisible(messages);
+      await tester.tap(messages);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('通过审核'));
       await tester.tap(find.text('通过审核'));

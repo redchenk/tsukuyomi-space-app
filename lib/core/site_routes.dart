@@ -9,7 +9,13 @@ const nativeSiteRoutes = {
   '/app/update',
   '/live2d',
   '/hub',
+  '/picks',
+  '/mine',
+  '/about',
+  '/pages',
+  '/online',
   '/chatroom',
+  '/design-system',
   '/download',
   '/apply',
   '/fushi/connect',
@@ -38,7 +44,6 @@ const nativeSiteRoutes = {
   '/game/gomoku',
   '/game/kaguya-run',
   '/drift',
-  '/admin/drift',
   '/admin/play-testing',
   '/admin/account-deletions',
   '/login',
@@ -50,12 +55,18 @@ String? nativeSitePath(Uri uri) {
   var path = uri.path.replaceFirst(RegExp(r'/+$'), '');
   if (path.isEmpty) path = '/';
   var query = uri.query;
+  if (path == '/admin/drift') {
+    path = '/admin';
+    query = 'tab=drift';
+  }
   if (path == '/user-center') path = '/user';
   if (path == '/room-settings') path = '/room/settings';
   if ({'/', '/access', '/access.html', '/index.html'}.contains(path)) {
-    path = '/room';
+    path = '/';
   }
-  if (path == '/arena' || path.startsWith('/arena/')) path = '/pixel';
+  if (path == '/atelier' || path == '/arena' || path.startsWith('/arena/')) {
+    path = '/pixel';
+  }
   if (path == '/article') {
     final id = uri.queryParameters['id']?.trim() ?? '';
     if (id.isEmpty || id.contains('/')) return null;

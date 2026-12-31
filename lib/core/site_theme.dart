@@ -2,148 +2,106 @@ import 'package:flutter/material.dart';
 
 import 'season_theme.dart';
 
-/// Website editorial.css / material-components.css at 4b0ade7 (2026-11-16).
-/// Keep these semantic roles shared by Room, content pages and Material controls.
+/// Shared with styles/jingyue/porcelain.css and new-year.css. Seasons select
+/// the artwork. Only the New Year edition replaces the porcelain colour tokens.
 class SitePalette {
-  const SitePalette(this.dark, {this.season = SiteSeason.spring})
-    : _blended = null;
-  const SitePalette._(this.dark, this.season, this._blended);
+  const SitePalette(
+    this.dark, {
+    this.season = SiteSeason.spring,
+    this.newYear = false,
+  }) : _blended = null;
+  const SitePalette._(this.dark, this.season, this.newYear, this._blended);
   final List<Color>? _blended;
   final SiteSeason season;
+  final bool dark, newYear;
   static SitePalette of(BuildContext context) =>
       Theme.of(context).extension<SiteSeasonColors>()?.palette ??
       SitePalette(Theme.of(context).brightness == Brightness.dark);
-  Color seasonal(Color spring, int slot) =>
+  static const cardRadius = 16.0;
+  static const fieldRadius = 14.0;
+  static const dialogRadius = 22.0;
+  Color _token(int slot, int day, int night, int sunrise, int midnight) =>
       _blended?[slot] ??
-      (season == SiteSeason.spring
-          ? spring
-          : Color(_colors[season]![dark ? 1 : 0][slot]));
-  final bool dark;
-  static const brand = Color(0xffac4d6d);
-  static const brandHover = Color(0xff923d5b);
-  static const cardRadius = 20.0;
-  static const fieldRadius = 12.0;
-  static const dialogRadius = 28.0;
+      Color(newYear ? (dark ? midnight : sunrise) : (dark ? night : day));
   Color get background =>
-      seasonal(dark ? const Color(0xff151923) : const Color(0xfff7f9fc), 0);
+      _token(0, 0xfffafafb, 0xff11151f, 0xfffcf8f2, 0xff111421);
   Color get surface =>
-      seasonal(dark ? const Color(0xff222836) : Colors.white, 1);
-  Color get low =>
-      seasonal(dark ? const Color(0xff1b202c) : const Color(0xfff8f9fc), 2);
-  Color get soft =>
-      seasonal(dark ? const Color(0xff2c3342) : const Color(0xffeef2f8), 3);
-  Color get ink =>
-      seasonal(dark ? const Color(0xffedf0f7) : const Color(0xff202b46), 4);
-  Color get muted =>
-      seasonal(dark ? const Color(0xffb5bccb) : const Color(0xff626e84), 5);
-  Color get line =>
-      seasonal(dark ? const Color(0xff394153) : const Color(0xffdfe6f0), 6);
-  Color get accent => seasonal(dark ? const Color(0xffe5a4bc) : brand, 7);
+      _token(1, 0xffffffff, 0xff191f2c, 0xfffffdf9, 0xff1b1e30);
+  Color get low => _token(2, 0xffffffff, 0xff191f2c, 0xfffffdf9, 0xff1b1e30);
+  Color get soft => _token(3, 0xfff0f2f5, 0xff222a3a, 0xfff2eae2, 0xff292c3e);
+  Color get ink => _token(4, 0xff20232b, 0xfff1f3fa, 0xff2c2429, 0xfffff6e9);
+  Color get muted => _token(5, 0xff636874, 0xffa8b2c4, 0xff72605d, 0xffbdb3b3);
+  Color get line => _token(6, 0xffe1e3e6, 0xff343b4a, 0xffe3d9d1, 0xff433e47);
+  Color get accent => _token(7, 0xff006e74, 0xff72ddd8, 0xffa03233, 0xffffad95);
   Color get selected =>
-      seasonal(dark ? const Color(0xff3a2b39) : const Color(0xfff4e6ec), 8);
-  Color get cyan =>
-      seasonal(dark ? const Color(0xffa9cadc) : const Color(0xff386c85), 9);
-  Color get primary => seasonal(brand, 10);
-  Color get primaryHover => seasonal(brandHover, 11);
-  Color get success => dark ? const Color(0xff8ddab3) : const Color(0xff23734e);
+      _token(8, 0xffe4f6f5, 0xff163739, 0xfffbe4dc, 0xff462831);
+  Color get cyan => _token(9, 0xff006e74, 0xff72ddd8, 0xff12675e, 0xff8dded0);
+  Color get primary =>
+      _token(10, 0xff22242b, 0xffedf1f9, 0xff992c32, 0xffffd39a);
+  Color get primaryHover =>
+      _token(11, 0xff303543, 0xffdce6f8, 0xff7e202a, 0xffffe2ba);
+  Color get onPrimary =>
+      _token(12, 0xffffffff, 0xff151b29, 0xfffffdf8, 0xff32212b);
+  Color get coral => _token(13, 0xffb73d39, 0xffff9d97, 0xffa43034, 0xffffac97);
+  Color get success => dark ? const Color(0xff8fcaaf) : const Color(0xff326b53);
   Color get warning => dark ? const Color(0xffefd196) : const Color(0xff8a6112);
-  Color get danger => dark ? const Color(0xffffacba) : const Color(0xffad344b);
+  Color get danger => dark ? const Color(0xffed8ca0) : const Color(0xffad344b);
+  Color get strongLine => Color.alphaBlend(
+    newYear
+        ? (dark
+              ? const Color.fromRGBO(252, 217, 182, .31)
+              : const Color.fromRGBO(98, 53, 38, .26))
+        : (dark
+              ? const Color.fromRGBO(198, 216, 246, .29)
+              : const Color.fromRGBO(26, 38, 57, .21)),
+    surface,
+  );
+
+  /// Season tokens for illustrated controls. Editorial actions use primary.
+  (Color, Color) get illustrationColors => newYear
+      ? (accent, dark ? const Color(0xffffc095) : const Color(0xff82232c))
+      : (dark
+            ? const [
+                (Color(0xffe5a4bc), Color(0xffedbdd0)),
+                (Color(0xff8bc0d5), Color(0xffafd7e6)),
+                (Color(0xffd89c72), Color(0xffe5b493)),
+                (Color(0xffa3bce3), Color(0xffc0d1ec)),
+              ]
+            : const [
+                (Color(0xffac4d6d), Color(0xff913d5b)),
+                (Color(0xff28647d), Color(0xff1b4b61)),
+                (Color(0xff84461f), Color(0xff78421e)),
+                (Color(0xff3e5780), Color(0xff344b70)),
+              ])[season.index];
   Color get hover => Color.alphaBlend(accent.withValues(alpha: .08), surface);
   Color get pressed => Color.alphaBlend(accent.withValues(alpha: .12), surface);
+  LinearGradient get rainbow => LinearGradient(
+    colors: newYear
+        ? (dark
+              ? const [
+                  Color(0xffed5c61),
+                  Color(0xfffe8965),
+                  Color(0xffffca75),
+                  Color(0xffffe8a8),
+                ]
+              : const [
+                  Color(0xffae2330),
+                  Color(0xffe44938),
+                  Color(0xffec9c45),
+                  Color(0xffdbb356),
+                  Color(0xffc27729),
+                ])
+        : const [
+            Color(0xffe6645e),
+            Color(0xffff8477),
+            Color(0xffffce9c),
+            Color(0xffffe789),
+            Color(0xffa2e677),
+            Color(0xff5fcaaf),
+            Color(0xff38c0c2),
+          ],
+  );
 }
-
-const _colors = <SiteSeason, List<List<int>>>{
-  SiteSeason.summer: [
-    [
-      0xfff3f8fa,
-      0xfffcfeff,
-      0xfff4f8fb,
-      0xffe7f0f5,
-      0xff203443,
-      0xff526b7a,
-      0xffd4e2e9,
-      0xff28647d,
-      0xffe0edf4,
-      0xff377781,
-      0xff28647d,
-      0xff1b4b61,
-    ],
-    [
-      0xff111c25,
-      0xff1c2b36,
-      0xff16242e,
-      0xff263946,
-      0xffe5f1f7,
-      0xffabc1ce,
-      0xff3a5263,
-      0xff8bc0d5,
-      0xff263f50,
-      0xff9ad4d9,
-      0xff316b86,
-      0xff255b75,
-    ],
-  ],
-  SiteSeason.autumn: [
-    [
-      0xfffbf7f1,
-      0xfffffdf9,
-      0xfffaf6ef,
-      0xfff3eade,
-      0xff43332a,
-      0xff706051,
-      0xffe8dccc,
-      0xff97562b,
-      0xfff5e7d8,
-      0xff627258,
-      0xff97562b,
-      0xff78421e,
-    ],
-    [
-      0xff211b17,
-      0xff302721,
-      0xff27201b,
-      0xff40342a,
-      0xfff6ebdc,
-      0xffcfbca5,
-      0xff594839,
-      0xffd89c72,
-      0xff493425,
-      0xffb7c8a8,
-      0xff9d602f,
-      0xff885025,
-    ],
-  ],
-  SiteSeason.winter: [
-    [
-      0xfff5f8fc,
-      0xfffdfeff,
-      0xfff2f6fb,
-      0xffe8edf6,
-      0xff2a3550,
-      0xff586a84,
-      0xffd8e1ee,
-      0xff46628d,
-      0xffe5ecf8,
-      0xff487487,
-      0xff46628d,
-      0xff354f78,
-    ],
-    [
-      0xff151c2c,
-      0xff222c40,
-      0xff1b2435,
-      0xff2d3950,
-      0xffeaf0ff,
-      0xffb2bfd8,
-      0xff41516d,
-      0xffb4c9f4,
-      0xff2c3c59,
-      0xffa6cede,
-      0xff4f6897,
-      0xff405784,
-    ],
-  ],
-};
 
 class SiteSeasonColors extends ThemeExtension<SiteSeasonColors> {
   const SiteSeasonColors(this.palette);
@@ -159,8 +117,9 @@ class SiteSeasonColors extends ThemeExtension<SiteSeasonColors> {
           SitePalette._(
             t < .5 ? palette.dark : other.palette.dark,
             other.palette.season,
+            other.palette.newYear,
             [
-              for (var i = 0; i < 12; i++)
+              for (var i = 0; i < 14; i++)
                 Color.lerp(_values(palette)[i], _values(other.palette)[i], t)!,
             ],
           ),
@@ -178,11 +137,17 @@ class SiteSeasonColors extends ThemeExtension<SiteSeasonColors> {
     p.cyan,
     p.primary,
     p.primaryHover,
+    p.onPrimary,
+    p.coral,
   ];
 }
 
-ThemeData siteTheme(bool dark, {SiteSeason season = SiteSeason.spring}) {
-  final p = SitePalette(dark, season: season);
+ThemeData siteTheme(
+  bool dark, {
+  SiteSeason season = SiteSeason.spring,
+  bool newYear = false,
+}) {
+  final p = SitePalette(dark, season: season, newYear: newYear);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: p.primary,
@@ -234,8 +199,13 @@ ThemeData siteTheme(bool dark, {SiteSeason season = SiteSeason.spring}) {
     colorScheme: scheme,
     scaffoldBackgroundColor: p.background,
     dividerColor: p.line,
+    dividerTheme: DividerThemeData(color: p.line, thickness: 1, space: 1),
     disabledColor: p.muted.withValues(alpha: .48),
+    fontFamily: 'Outfit',
     fontFamilyFallback: const [
+      'TsukiSC1',
+      'TsukiSC2',
+      'TsukiSC3',
       'MiSans',
       'HarmonyOS Sans SC',
       'PingFang SC',
@@ -256,7 +226,7 @@ ThemeData siteTheme(bool dark, {SiteSeason season = SiteSeason.spring}) {
     filledButtonTheme: FilledButtonThemeData(
       style:
           FilledButton.styleFrom(
-            foregroundColor: Colors.white,
+            foregroundColor: p.onPrimary,
             minimumSize: const Size(44, 44),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             elevation: 0,
@@ -273,7 +243,7 @@ ThemeData siteTheme(bool dark, {SiteSeason season = SiteSeason.spring}) {
             foregroundColor: WidgetStateProperty.resolveWith(
               (states) => states.contains(WidgetState.disabled)
                   ? p.muted.withValues(alpha: .48)
-                  : Colors.white,
+                  : p.onPrimary,
             ),
           ),
     ),

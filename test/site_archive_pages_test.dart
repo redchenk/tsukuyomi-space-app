@@ -1,5 +1,11 @@
 import 'dart:async';
+
+import 'package:tsukuyomi_space_app/features/site/edition_content.dart';
+
 import 'dart:convert';
+
+import 'package:tsukuyomi_space_app/features/site/access_page.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -98,6 +104,79 @@ Map<String, dynamic> publicProfile({String name = 'Bob'}) => {
 };
 
 void main() {
+  test('website reading duration uses full prose or supplied minutes only', () {
+    expect(editionReadingMinutes({'read_time': '1.1 minutes'}), 2);
+    expect(editionReadingMinutes({'read_time': '2 分钟'}), 2);
+    expect(editionReadingMinutes({'read_time': '3分'}), 3);
+    expect(
+      editionReadingMinutes({
+        'read_time': '0min',
+        'excerpt': '月' * 360,
+        'word_count': 420,
+      }),
+      isNull,
+    );
+    expect(editionReadingMinutes({'read_time': '3 小时'}), isNull);
+    expect(
+      editionReadingMinutes({
+        'read_time': '4',
+      }, text: 'は' * 175 + 'hello ' * 110),
+      1,
+    );
+    expect(editionReadingMinutes({}, text: '月' * 176 + 'hello ' * 110), 2);
+  });
+  testWidgets(
+    'public works filter uncategorized stories, sort, search and reset',
+    (tester) async {
+      final site = ArchiveSite((method, path, body) async {
+        if (path.startsWith('/api/growth/')) {
+          return {'success': true, 'data': []};
+        }
+        final result = publicProfile();
+        final data = result['data'] as Map;
+        data['stats']['articles'] = 5;
+        data['articles'][0]['published_at'] = '2026-12-31';
+        data['articles'].add({
+          'id': 46,
+          'title': '未归档的旅程',
+          'view_count': 85,
+          'published_at': '2026-12-10',
+          'read_time': '3 min',
+        });
+        return result;
+      });
+      final c = await archiveController(site, account: 'Alice');
+      addTearDown(c.dispose);
+      await mountArchive(
+        tester,
+        UserProfilePage(controller: c, path: '/users/Bob', onGo: (_) {}),
+      );
+      expect(find.text('本页最新'), findsOneWidget);
+      expect(find.text('约 3 分钟'), findsOneWidget);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byKey(const Key('profile-popular')));
+      expect(find.text('本页最新'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('未归档的旅程')).dy,
+        lessThan(tester.getTopLeft(find.text('月光故事')).dy),
+      );
+      await tap(find.text('未分类 1'));
+      expect(find.text('月光故事'), findsNothing);
+      await tester.enterText(find.byKey(const Key('profile-search')), '没有找到');
+      await tester.pumpAndSettle();
+      await tap(find.text('清除筛选'));
+      expect(find.text('本页最新'), findsOneWidget);
+      expect(find.text('月光故事'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test(
     'complete original Wiki archive includes every entry and local image',
     () {
@@ -113,6 +192,26 @@ void main() {
       expect(wiki['cast'], hasLength(16));
       expect(rowsOf(wiki['references']).length, 9);
       expect(rowsOf(wiki['tocEntries']).length, 8);
+      expect(rowsOf(wiki['walk']), hasLength(5));
+      for (final id in [
+        'overview',
+        'story',
+        'world',
+        'music',
+        'release',
+        'references',
+      ]) {
+        expect(wiki['sectionProse'][id], isNotEmpty);
+      }
+      expect(wiki['sectionProse']['story'], isNot(contains('考察边界')));
+      expect(
+        wiki['sectionProse']['overview'],
+        isNot(contains('Cosmic Princess Kaguya!')),
+      );
+      expect(
+        wiki['englishProse']['overview'],
+        contains('Cosmic Princess Kaguya!'),
+      );
       expect(SiteArchive.entries.where((e) => e['source'] != null).length, 8);
       for (final entry in SiteArchive.entries) {
         expect(
@@ -201,13 +300,11 @@ void main() {
         WikiPage(controller: c, onGo: destinations.add),
         width: width,
       );
-      expect(find.text('词条目录'), findsOneWidget);
-      expect(find.text('展开完整剧情与结局剧透'), findsOneWidget);
+      expect(find.text('月读百科'), findsWidgets);
+      expect(find.text('登场人物'), findsWidgets);
+      expect(find.text('完整百科'), findsWidgets);
+      expect(find.text('展开完整剧情与结局剧透'), findsNothing);
       expect(site.calls, isEmpty);
-      if (width < 1080) {
-        await tester.tap(find.widgetWithText(ExpansionTile, '词条目录'));
-        await tester.pumpAndSettle();
-      }
       await tester.ensureVisible(find.byKey(const Key('wiki-search')));
       await tester.enterText(
         find.byKey(const Key('wiki-search')),
@@ -234,7 +331,9 @@ void main() {
       WikiPage(controller: c, path: '/wiki/characters/kaguya', onGo: (_) {}),
     );
     expect(find.text('辉夜'), findsWidgets);
-    expect(find.byType(ChoiceChip), findsWidgets);
+    expect(find.byKey(const ValueKey('variant-tsukuyomi')), findsOneWidget);
+    expect(find.byKey(const ValueKey('variant-frame')), findsOneWidget);
+    expect(find.byKey(const Key('entry-chapter-link')), findsOneWidget);
     expect(find.byType(ExpansionTile), findsWidgets);
     expect(site.calls, isEmpty);
     expect(tester.takeException(), isNull);
@@ -269,15 +368,98 @@ void main() {
         width: 320,
       );
       expect(site.calls, ['GET /api/friend-links']);
-      expect(find.text('在线 · 123ms'), findsOneWidget);
+      expect(find.text('在线 · 123ms'), findsNothing);
+      final search = find.byKey(const Key('friend-search'));
+      await tester.enterText(search, '月下 EXAMPLE 分享');
+      await tester.pumpAndSettle();
+      expect(find.text('example.com'), findsOneWidget);
+      await tester.enterText(search, '月下 其他');
+      await tester.pumpAndSettle();
+      expect(find.text('找不到这个站点'), findsOneWidget);
+      await tester.enterText(search, '');
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('example.com'));
       await tester.tap(find.text('example.com'));
+      await tester.pumpAndSettle();
+      expect(find.text('在线 · 123ms'), findsOneWidget);
+      expect(destinations, isEmpty);
+      await tester.ensureVisible(find.text('月下站点'));
+      await tester.tap(find.text('月下站点'));
       expect(destinations.last, 'https://example.com/');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
+  testWidgets(
+    'guest preview is inert, login carries visible fields, manual avatar wins a race and submit is explicit',
+    (tester) async {
+      final pending = Completer<Map<String, dynamic>>();
+      final site = ArchiveSite((method, path, body) async {
+        if (path.endsWith('/discover-avatar')) return pending.future;
+        if (method == 'POST') return {'success': true, 'message': '等待审核'};
+        return {'success': true, 'data': []};
+      });
+      final c = await archiveController(site);
+      addTearDown(c.dispose);
+      final moves = <String>[];
+      await mountArchive(
+        tester,
+        FriendLinksPage(
+          controller: c,
+          path: '/friend-links/apply',
+          onGo: moves.add,
+        ),
+        width: 1030,
+      );
+      Future<void> fill(String key, String value) async {
+        final field = find.byKey(Key('friend-$key'));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      final submit = find.byKey(const Key('friend-submit'));
+      await fill('name', '星野来信');
+      await fill('url', 'https://preview.invalid/');
+      await fill('description', '一起望向月亮和湖面');
+      await tap(find.text('preview.invalid'));
+      expect(moves, isEmpty);
+      expect(site.calls, isEmpty);
+      expect(find.byKey(const Key('friend-note')), findsNothing);
+      await tap(submit);
+      expect(site.calls.where((call) => call.startsWith('POST')), isEmpty);
+      await c.login('alice', 'fake-pass');
+      Navigator.of(tester.element(find.byType(Dialog).last)).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('星野来信'), findsNWidgets(2));
+      await fill('avatar_url', 'http://preview.invalid/icon.png');
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await fill('avatar_url', '');
+      await tap(find.text('自动获取'));
+      await fill('avatar_url', 'https://preview.invalid/manual.png');
+      pending.complete({
+        'success': true,
+        'data': {'avatar_url': 'https://preview.invalid/from-server.png'},
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('https://preview.invalid/manual.png'), findsOneWidget);
+      await tap(submit);
+      expect(
+        site.calls.where((call) => call == 'POST /api/friend-links'),
+        hasLength(1),
+      );
+      expect(find.text('等待审核'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'application keeps draft after failed submit and sends exactly one write',
     (tester) async {
@@ -318,6 +500,7 @@ void main() {
         await tester.ensureVisible(finder);
         await tester.enterText(finder, entry.value);
       }
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('friend-submit')));
       await tester.tap(find.byKey(const Key('friend-submit')));
       await tester.pumpAndSettle();
@@ -326,7 +509,7 @@ void main() {
         1,
       );
       expect(find.textContaining('服务器拒绝重复申请'), findsOneWidget);
-      expect(find.text('月下站点'), findsOneWidget);
+      expect(find.text('月下站点'), findsNWidgets(2));
       expect(
         storage.drafts.entries
             .where((e) => e.key.startsWith('friend-link-application:'))
@@ -444,7 +627,7 @@ void main() {
       addTearDown(c.dispose);
       await mountArchive(
         tester,
-        RealityPage(controller: c, onGo: (_) {}),
+        RealityPage(controller: c, path: '/reality#project-info', onGo: (_) {}),
         width: 320,
       );
       expect(find.byType(SelectableText), findsWidgets);
@@ -456,20 +639,30 @@ void main() {
   );
 
   for (final path in ['/', '/access.html', '/room']) {
-    testWidgets('native entry $path opens the room immediately even offline', (
-      tester,
-    ) async {
-      final site = ArchiveSite(
-        (_, _, _) async => throw const ApiFailure('offline'),
-      );
-      final room = await archiveController(site);
-      await tester.pumpWidget(
-        TsukuyomiApp(controller: room, loadNative: false, initialPath: path),
-      );
-      expect(find.byType(RoomPage), findsOneWidget);
-      expect(find.byKey(const Key('access-enter')), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-      room.dispose();
-    });
+    testWidgets(
+      'native entry $path honours an explicit destination even offline',
+      (tester) async {
+        final site = ArchiveSite(
+          (_, _, _) async => throw const ApiFailure('offline'),
+        );
+        final room = await archiveController(site);
+        await tester.pumpWidget(
+          TsukuyomiApp(controller: room, loadNative: false, initialPath: path),
+        );
+        expect(
+          find.byType(RoomPage),
+          path == '/room' ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byType(AccessPage),
+          path == '/room' ? findsNothing : findsOneWidget,
+        );
+        if (path == '/room') {
+          expect(find.byKey(const Key('access-enter')), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox());
+        room.dispose();
+      },
+    );
   }
 }

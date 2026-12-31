@@ -13,6 +13,9 @@ import 'package:tsukuyomi_space_app/features/site/download_page.dart';
 import 'package:tsukuyomi_space_app/features/site/play_apply_page.dart';
 import 'package:tsukuyomi_space_app/features/site/site_page.dart';
 
+import 'package:tsukuyomi_space_app/features/site/edition_session.dart';
+import 'package:tsukuyomi_space_app/features/site/play_invitation.dart';
+
 import 'hub_page_test.dart' show HubSite, controller;
 
 void main() {
@@ -127,6 +130,82 @@ void main() {
       expect(sends.single, containsPair('attemptId', 'fixture-1'));
       expect(sends.single, containsPair('confirmTesterAdded', true));
       expect(find.text('仅本地模拟'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'editing an invite requires reviewing a new attempt and ambiguous delivery cannot be retried',
+    (tester) async {
+      const old = 'https://example.test/old',
+          changed = 'https://example.test/new';
+      var saved = false, posted = 0, reads = 0;
+      Map<String, dynamic> preview() => {
+        'applicationId': 7,
+        'email': 'dev@example.test',
+        'configured': true,
+        'text': saved ? 'Updated preview' : 'Previous preview',
+        'actionUrl': saved ? changed : old,
+        'version': saved ? 'v2' : 'v1',
+        'attemptId': saved ? 'new-attempt' : 'old-attempt',
+        if (posted > 0) 'delivery': {'status': 'unknown', 'result': '未确认'},
+      };
+      final site = HubSite((method, path, body) async {
+        if (path.endsWith('/invitation-settings')) {
+          expect(body, {'actionUrl': changed, 'previousActionUrl': old});
+          saved = true;
+          return {
+            'data': {'actionUrl': changed},
+          };
+        }
+        if (path.endsWith('/invitation-preview')) {
+          reads++;
+          return {'data': preview()};
+        }
+        if (path.endsWith('/invite')) {
+          posted++;
+          expect(body, containsPair('version', 'v2'));
+          expect(body, containsPair('attemptId', 'new-attempt'));
+          expect(body!.containsKey('actionUrl'), isFalse);
+          throw const ApiFailure('网络已中断');
+        }
+        return {'data': {}};
+      });
+      final room = await controller(site);
+      addTearDown(room.dispose);
+      site.cookie = 'tsukuyomi_admin_session=fixture';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayInvitation(
+              owner: EditionSession(room),
+              application: '7',
+              initial: preview(),
+            ),
+          ),
+        ),
+      );
+      Future<void> click(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      final confirm = find.textContaining('我已将此邮箱加入');
+      final send = find.widgetWithText(OutlinedButton, '确认发送邀请邮件');
+      await click(confirm);
+      await tester.enterText(find.byType(TextField), changed);
+      await tester.pumpAndSettle();
+      expect(tester.widget<OutlinedButton>(send).onPressed, isNull);
+      await click(find.text('保存链接并更新预览'));
+      expect(find.text('Updated preview'), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(send).onPressed, isNull);
+      await click(confirm);
+      await click(send);
+      expect(reads, 2);
+      expect(posted, 1);
+      expect(find.textContaining('发送结果待核实'), findsOneWidget);
+      expect(send, findsNothing);
+      expect(confirm, findsNothing);
     },
   );
   test(
@@ -272,7 +351,10 @@ void main() {
           if (page is DownloadPage) {
             await tester.pumpAndSettle();
             expect(find.text('Windows'), findsOneWidget);
-            expect(find.text('macOS'), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('platform-macos')),
+              findsOneWidget,
+            );
           }
           if (page is PlayApplyPage) {
             expect(find.text('Google 账号邮箱'), findsOneWidget);

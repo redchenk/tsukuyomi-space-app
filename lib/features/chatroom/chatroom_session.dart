@@ -34,7 +34,9 @@ class ChatroomSession extends ChangeNotifier {
   bool get moderator =>
       user != null && {'admin', 'super_admin'}.contains(room.account?.role);
   ChannelDraft get draft => _drafts.putIfAbsent(channel, ChannelDraft.new);
-  String get _owner => '${room.settings.siteUrl}|${user ?? ''}';
+  String get _owner =>
+      '${room.settings.siteUrl}|${user ?? ''}|${room.site is SiteClient ? (room.site as SiteClient).sessionRevision : 0}';
+  int? awardedXp;
   late String _identity;
   bool older = false, loadingOlder = false, rewarded = false;
   bool _active = false, _closed = false;
@@ -90,6 +92,7 @@ class ChatroomSession extends ChangeNotifier {
     members = [];
     older = loadingOlder = false;
     feedback = '';
+    awardedXp = null;
     status = 'connecting';
     notifyListeners();
     if (_active) _connect();
@@ -276,7 +279,12 @@ class ChatroomSession extends ChangeNotifier {
 
   Future<void> send() async {
     final entry = draft, content = entry.text.trim(), replyTo = entry.replyTo;
-    if (user == null || entry.sending || content.isEmpty) return;
+    if (user == null ||
+        entry.sending ||
+        content.isEmpty ||
+        content.runes.length > 2000) {
+      return;
+    }
     final id = channel, owner = _identityVersion;
     if (entry.pending?['content'] != content ||
         entry.pending?['replyTo'] != replyTo) {
@@ -286,6 +294,7 @@ class ChatroomSession extends ChangeNotifier {
         'requestId': DriftSubmissions.uuid(),
       };
     }
+    awardedXp = null;
     entry.sending = true;
     feedback = '';
     notifyListeners();
@@ -299,6 +308,7 @@ class ChatroomSession extends ChangeNotifier {
       if (award['awarded'] == true) {
         _rewardRevision++;
         rewarded = true;
+        if (id == channel) awardedXp = int.tryParse('${award["xp"]}') ?? 5;
       }
       if (id == channel) _merge(mapOf(data['message']));
     } catch (error) {

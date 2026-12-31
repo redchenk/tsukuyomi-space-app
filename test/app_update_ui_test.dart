@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -407,14 +407,26 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(
-            of: find.byKey(const Key('site-brand-title')),
-            matching: find.byType(RichText),
-          ),
+        final brand = find.byKey(const Key('site-brand-title'));
+        final mark = find.descendant(
+          of: brand,
+          matching: find.byType(SvgPicture),
         );
-        expect(paragraph.didExceedMaxLines, false);
-        expect(paragraph.text.toPlainText().contains('…'), false);
+        final moon = find.descendant(of: brand, matching: find.byType(Image));
+        expect(mark, findsOneWidget);
+        expect(moon, findsOneWidget);
+        final area = tester.getRect(brand);
+        final bounds = Rect.fromPoints(
+          tester.getTopLeft(mark),
+          tester.getBottomRight(mark),
+        );
+        expect(area.inflate(1).contains(bounds.topLeft), isTrue);
+        expect(area.inflate(1).contains(bounds.bottomRight), isTrue);
+        expect(bounds.width, greaterThan(54));
+        expect(
+          tester.getBottomRight(moon).dx,
+          lessThanOrEqualTo(bounds.left + 1),
+        );
         expect(tester.takeException(), isNull);
         expect(find.byKey(const Key('site-account-menu')), findsOneWidget);
         await tester.pumpWidget(const SizedBox());

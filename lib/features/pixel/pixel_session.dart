@@ -8,6 +8,7 @@ import '../../core/site_client.dart';
 import '../room/room_controller.dart';
 import '../site/site_widgets.dart' show mapOf, rowsOf;
 import 'pixel_document.dart';
+import '../site/edition_session.dart';
 
 class PixelSession extends ChangeNotifier {
   PixelSession(this.controller) {
@@ -24,124 +25,246 @@ class PixelSession extends ChangeNotifier {
   int page = 1, total = 0, _request = 0;
   int get totalPages => (total / 12).ceil().clamp(1, 100000);
   bool _disposed = false, _restoring = false;
+  bool initialArt = false, draftSaved = true, draftSaveFailed = false;
+  bool _guestDrawing = false;
+  int _serial = 0, _lastDocument = 0;
+  String exampleTitle = '月光小屋', exampleDescription = '月光落在湖面，小屋的窗户还亮着。';
+  String? _entryId;
+  // After the login sheet closes, keep publishing the visible guest canvas.
+  // The signed-in user's separate draft must survive this hand-off.
+  String? _carriedDraft;
+  bool get unsaved => !draftSaved && !initialArt;
+  bool get isGuest => controller.account == null || controller.sessionExpired;
+
   late String _scope;
   String get _accountScope =>
       '${endpointUri(controller.settings.siteUrl).origin}:${controller.sessionExpired ? 'guest' : controller.account?.id ?? 'guest'}';
   Timer? _draftTimer;
   Future<void> _saveQueue = Future.value();
-  String get draftKey => 'pixel-draft:$_scope';
+  String get draftKey => _carriedDraft ?? 'pixel-draft:$_scope';
   void _changed() {
     if (!_disposed) notifyListeners();
   }
 
   Future<void> initialize(String path) async {
-    await restoreDraft();
-    if (_disposed) return;
-    await loadGallery();
-    final edit = Uri.parse(path).queryParameters['edit'];
-    if (edit != null && edit.isNotEmpty) await editArtwork(edit);
+    final query = Uri.parse(path).queryParameters;
+    _entryId = query['edit'];
+    final scope = _scope, serial = _serial;
+    final gallery = loadGallery();
+    if (query.containsKey('edit')) {
+      if (_entryId!.isNotEmpty) await editArtwork(_entryId!);
+    } else {
+      final restored = await restoreDraft();
+      if (!restored &&
+          !_disposed &&
+          _scope == scope &&
+          serial == _serial &&
+          !document.stroking &&
+          document.paintedCount == 0 &&
+          title.isEmpty &&
+          description.isEmpty) {
+        example(initial: true);
+      }
+    }
+    await gallery;
+  }
+
+  void example({bool initial = false}) {
+    if (document.stroking) return;
+    _entryId = null;
+    _restoring = true;
+    document.moonExample(initial: initial);
+    editingId = null;
+    title = exampleTitle;
+    description = exampleDescription;
+    _lastDocument = document.revision;
+    _restoring = false;
+    initialArt = initial;
+    if (initial) {
+      draftSaved = true;
+      _changed();
+    } else {
+      _dirty();
+    }
+  }
+
+  void newCanvas(int width, int height) {
+    _entryId = null;
+    _carriedDraft = null;
+    final reset = initialArt;
+    _restoring = true;
+    document.startCanvas(width, height, resetPalette: reset);
+    title = description = '';
+    editingId = null;
+    _lastDocument = document.revision;
+    _restoring = false;
+    _dirty();
+  }
+
+  void keepVisibleDraftForLogin() {
+    if (isGuest && _entryId == null && !initialArt) _guestDrawing = true;
   }
 
   void _accountChanged() {
     if (_scope == _accountScope) return;
-    unawaited(saveDraft());
-    final wasGuest = _scope.endsWith(':guest');
+    final migrate =
+        _scope.endsWith(':guest') &&
+        _guestDrawing &&
+        !isGuest &&
+        _accountScope.startsWith(_scope.substring(0, _scope.length - 5));
+    unawaited(saveDraft(explicit: false));
+    _carriedDraft = migrate ? draftKey : null;
     _scope = _accountScope;
     _request++;
+    _serial++;
+    _guestDrawing = false;
     working = false;
+    loading = false;
     artworks = [];
     editingId = null;
     ownOnly = false;
-    error = '';
-    notice = '';
-    if (!wasGuest) {
-      _restoring = true;
-      document.load(
-        PixelSnapshot(
-          width: 192,
-          height: 108,
-          pixels: List.filled(192 * 108, -1),
-          palette: pixelPresetPalette,
-          background: '#ffffff',
-        ),
-      );
-      title = '';
-      description = '';
-      _restoring = false;
-      unawaited(restoreDraft());
-    } else {
-      unawaited(saveDraft());
+    page = 1;
+    total = 0;
+    error = notice = '';
+    draftSaveFailed = false;
+    if (migrate) {
+      _dirty();
+      unawaited(loadGallery());
+      return;
     }
-    unawaited(loadGallery());
-    _changed();
+    _restoring = true;
+    document.load(
+      PixelSnapshot(
+        width: 192,
+        height: 108,
+        pixels: List.filled(192 * 108, -1),
+        palette: pixelPresetPalette,
+        background: '#ffffff',
+      ),
+    );
+    document.selected = 3;
+    title = description = '';
+    initialArt = false;
+    draftSaved = true;
+    _lastDocument = document.revision;
+    _restoring = false;
+    final edit = _entryId;
+    unawaited(
+      initialize(
+        edit != null
+            ? '/pixel?edit=${Uri.encodeQueryComponent(edit)}'
+            : '/pixel',
+      ),
+    );
   }
 
   void _documentChanged() {
-    if (!_restoring) {
-      _draftTimer?.cancel();
-      _draftTimer = Timer(
-        const Duration(milliseconds: 350),
-        () => unawaited(saveDraft()),
-      );
+    if (_restoring || _disposed) return;
+    if (_lastDocument == document.revision) {
+      _changed();
+      return;
     }
+    _lastDocument = document.revision;
+    _dirty();
+  }
+
+  void _dirty() {
+    if (_disposed) return;
+    _serial++;
+    _guestDrawing = isGuest;
+    initialArt = false;
+    draftSaved = false;
+    draftSaveFailed = false;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(
+      const Duration(milliseconds: 350),
+      () => unawaited(saveDraft(explicit: false)),
+    );
     _changed();
   }
 
   void updateDetails(String nextTitle, String nextDescription) {
+    if (title == nextTitle && description == nextDescription) return;
     title = nextTitle;
     description = nextDescription;
-    _documentChanged();
+    _dirty();
   }
 
-  Future<void> restoreDraft() async {
-    final owner = _scope, revision = document.revision;
+  Future<bool> restoreDraft() async {
+    final owner = _scope, serial = _serial;
     try {
       final raw = await controller.storage.draft(draftKey);
       if (_disposed ||
           owner != _scope ||
-          document.revision != revision ||
+          _serial != serial ||
+          document.stroking ||
           raw.isEmpty) {
-        return;
+        return false;
       }
-      final data = mapOf(jsonDecode(raw));
-      final saved = PixelSnapshot.fromJson(mapOf(data['snapshot']));
+      final data = mapOf(jsonDecode(raw)),
+          saved = PixelSnapshot.fromJson(mapOf(data['snapshot']));
       _restoring = true;
       document.load(saved);
-      title = '${data['title'] ?? ''}';
-      description = '${data['description'] ?? ''}';
+      _lastDocument = document.revision;
+      title = String.fromCharCodes(('${data['title'] ?? ''}').runes.take(40));
+      description = String.fromCharCodes(
+        ('${data['description'] ?? ''}').runes.take(120),
+      );
       document.brushSize =
           (data['brushSize'] is int ? data['brushSize'] as int : 1).clamp(
             1,
             maxPixelBrushSize,
           );
-      editingId = data['editingId'] as String?;
+      // Only a fresh authenticated /manage/<id> read can enable updating a post.
+      editingId = null;
+      initialArt = false;
+      draftSaved = true;
+      draftSaveFailed = false;
+      _guestDrawing = false;
       notice = '已恢复本机画稿';
       _changed();
+      return true;
     } catch (_) {
       if (!_disposed && owner == _scope) notice = '画稿无法读取，可以重新绘制';
+      return false;
     } finally {
       _restoring = false;
     }
   }
 
-  Future<void> saveDraft() {
+  Future<void> saveDraft({bool explicit = true}) {
     _draftTimer?.cancel();
-    final key = draftKey;
+    if (!explicit && !unsaved) return _saveQueue;
+    if (explicit) {
+      _serial++;
+      initialArt = false;
+      draftSaved = false;
+      _guestDrawing = isGuest;
+      _changed();
+    }
+    final serial = _serial, key = draftKey;
     final value = jsonEncode({
       'snapshot': document.snapshot.toJson(),
       'title': title,
       'description': description,
       'brushSize': document.brushSize,
-      'editingId': editingId,
     });
     _saveQueue = _saveQueue.then((_) async {
+      var ok = true;
       try {
         await controller.storage.saveDraft(key, value);
       } catch (_) {
-        if (!_disposed && key == draftKey) {
+        ok = false;
+      }
+      if (!_disposed && key == draftKey && serial == _serial) {
+        draftSaved = ok;
+        draftSaveFailed = !ok;
+        if (!ok) {
           notice = '画稿暂未保存，请重试';
-          _changed();
+        } else if (notice == '画稿暂未保存，请重试') {
+          notice = '';
         }
+        _changed();
       }
     });
     return _saveQueue;
@@ -158,14 +281,19 @@ class PixelSession extends ChangeNotifier {
         (controller.account == null || controller.sessionExpired)) {
       throw const ApiFailure('请先登录后继续');
     }
-    final owner = _scope;
+    final owner = _scope, session = EditionSession(controller);
     final result = await (api as SiteDataService).request(
       controller.settings.siteUrl,
       method,
       path,
       body,
     );
-    if (_disposed || owner != _scope) throw const ApiFailure('账号已切换，请重试');
+    if (_disposed || owner != _scope || !session.current) {
+      throw const ApiFailure('账号已切换，请重试');
+    }
+    if (result['success'] == false) {
+      throw ApiFailure(result['message']?.toString() ?? '操作失败，请重试');
+    }
     return result;
   }
 
@@ -226,6 +354,7 @@ class PixelSession extends ChangeNotifier {
       _changed();
       return;
     }
+    final serial = _serial;
     await _write(() async {
       final value = mapOf(
         (await request(
@@ -233,7 +362,12 @@ class PixelSession extends ChangeNotifier {
           '/api/pixel-art/manage/${Uri.encodeComponent(id)}',
         ))['data'],
       );
+      if (serial != _serial || document.stroking) {
+        notice = '画布已更改，请重新选择要编辑的作品';
+        return;
+      }
       final snapshot = PixelSnapshot.fromJson(value);
+      _carriedDraft = null;
       document.load(snapshot);
       editingId = id;
       title = '${value['title'] ?? ''}';
@@ -255,6 +389,7 @@ class PixelSession extends ChangeNotifier {
       return false;
     }
     var success = false;
+    final serial = _serial, currentId = editingId;
     await _write(() async {
       final result = await request(
         editingId == null ? 'POST' : 'PUT',
@@ -268,6 +403,11 @@ class PixelSession extends ChangeNotifier {
       );
       final value = mapOf(result['data']);
       _upsert(value);
+      if (serial != _serial || currentId != editingId) {
+        success = true;
+        notice = '作品已保存，正在编辑的更改已保留';
+        return;
+      }
       if (editingId != null) {
         editingId = '${value['id'] ?? editingId}';
         notice = '像素画已更新';
@@ -337,7 +477,7 @@ class PixelSession extends ChangeNotifier {
 
   @override
   void dispose() {
-    unawaited(saveDraft());
+    unawaited(saveDraft(explicit: false));
     _disposed = true;
     _request++;
     _draftTimer?.cancel();

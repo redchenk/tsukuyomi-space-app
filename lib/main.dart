@@ -30,7 +30,10 @@ import 'features/room/room_music.dart';
 import 'features/room/shared_room_page.dart';
 import 'features/site/site_page.dart';
 import 'features/site/hub_page.dart';
+import 'features/site/edition_directory.dart';
+import 'features/site/edition_library.dart';
 import 'features/chatroom/chatroom_page.dart';
+import 'features/site/design_system_page.dart';
 import 'features/site/download_page.dart';
 import 'features/site/fushi_connect_page.dart';
 import 'features/site/community_admin_page.dart';
@@ -48,18 +51,26 @@ import 'features/site/user_center_page.dart';
 import 'features/site/payments_page.dart';
 import 'features/pixel/pixel_page.dart';
 import 'features/game/game_page.dart';
+import 'features/game/moon_practice.dart';
 import 'features/game/game_center_page.dart';
 import 'features/game/gomoku_page.dart';
 import 'features/drift/drift_page.dart';
 import 'features/site/native_auth_page.dart';
 import 'features/site/site_search.dart';
 import 'features/site/site_chrome.dart';
-import 'features/site/site_guide.dart';
+import 'features/site/access_page.dart';
 import 'features/live2d/live2d_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'three.js',
+    ], await rootBundle.loadString('assets/site/three-LICENSE.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Outfit',
+      'Noto Sans SC',
+    ], await rootBundle.loadString('assets/site/edition-OFL.txt'));
     yield LicenseEntryWithLineBreaks(
       ['DeepSeek Chat Demo'],
       await rootBundle.loadString('assets/site/deepseek-chat-demo.LICENSE.txt'),
@@ -79,9 +90,14 @@ Future<void> main() async {
     site: SiteClient(),
     voice: AudioVoice(),
   );
+  // Resolve local appearance and the daily entry flag before the first frame.
+  // Account checks and the model still start independently of the scene.
+  final appearance = AppThemeController(controller.storage);
+  await Future.wait([appearance.restore(), controller.display.restore()]);
   runApp(
     TsukuyomiApp(
       controller: controller,
+      appearance: appearance,
       window: window,
       updates: isGooglePlayBuild
           ? null
@@ -99,11 +115,13 @@ class TsukuyomiApp extends StatefulWidget {
     this.modelLoader,
     this.motionLoader,
     this.initialPath = '/room',
+    this.appearance,
     this.updates,
     this.window,
   });
   final RoomController controller;
   final AppUpdateController? updates;
+  final AppThemeController? appearance;
   final DesktopWindowController? window;
   final bool loadNative;
   final Future<Live2DModel> Function()? modelLoader;
@@ -124,7 +142,6 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
   final _navigator = GlobalKey<NavigatorState>();
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   late final ValueNotifier<String> _activePath;
-  final _modalOpen = ValueNotifier(false);
   bool get _dark => _theme.dark;
   int _updateNotification = 0;
   AppUpdateRelease? _pendingUpdate;
@@ -147,8 +164,11 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
     _music = RoomMusic(widget.controller);
     widget.controller.registerBackgroundMusic(this, _music.suspend);
     _music.load();
-    _theme = AppThemeController(widget.controller.storage)
-      ..addListener(_themeChanged);
+    _theme = widget.appearance ?? AppThemeController(widget.controller.storage);
+    _theme.updateBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
+    _theme.addListener(_themeChanged);
     _theme.restore();
     _season = SeasonThemeController(widget.controller.storage)
       ..addListener(_themeChanged);
@@ -159,6 +179,7 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
     _chrome = SiteChromeController(
       widget.controller,
       initialPath: widget.initialPath,
+      onCampaign: _season.applyNewYearSetting,
     )..start();
     _chrome.addListener(_scheduleUpdatePrompt);
     _activePath = ValueNotifier(widget.initialPath);
@@ -171,22 +192,31 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
       },
       (route) {
         _topRoute = route;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _modalOpen.value = route is PopupRoute;
-        });
         _scheduleUpdatePrompt();
       },
     );
   }
 
   void _themeChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    widget.controller.display.linkSeason(_season.hasOrdinaryPreference);
+    setState(() {});
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    _theme.updateBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
+      _theme.resume(
+        WidgetsBinding.instance.platformDispatcher.platformBrightness,
+      );
       widget.updates?.checkAutomatically();
       _scheduleUpdatePrompt();
     }
@@ -282,172 +312,126 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
     _chrome.removeListener(_scheduleUpdatePrompt);
     _chrome.dispose();
     _activePath.dispose();
-    _modalOpen.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AppUpdateScope(
-    controller: widget.updates,
-    child: SiteSeasonScope(
-      controller: _season,
-      child: SiteMusicScope(
-        music: _music,
-        child: SiteControllerScope(
-          controller: widget.controller,
-          child: SiteLocaleScope(
-            controller: _locale,
-            child: MaterialApp(
-              themeAnimationDuration:
-                  WidgetsBinding
-                      .instance
-                      .platformDispatcher
-                      .accessibilityFeatures
-                      .disableAnimations
-                  ? Duration.zero
-                  : const Duration(milliseconds: 650),
-              themeAnimationCurve: Curves.easeOutCubic,
-              navigatorKey: _navigator,
-              navigatorObservers: [_routeObserver],
-              locale: _locale.locale,
-              supportedLocales: const [
-                Locale('zh'),
-                Locale('ja'),
-                Locale('en'),
-              ],
-              localizationsDelegates: const [
-                GlobalMaterialLocalizations.delegate,
-                GlobalWidgetsLocalizations.delegate,
-                GlobalCupertinoLocalizations.delegate,
-              ],
-              builder: (context, child) => DesktopWindowScope(
-                controller: widget.window,
-                child: DesktopWindowShortcuts(
-                  controller: widget.window,
-                  child: Shortcuts(
-                    shortcuts: const {
-                      SingleActivator(LogicalKeyboardKey.keyK, meta: true):
-                          _SearchIntent(),
-                      SingleActivator(LogicalKeyboardKey.keyK, control: true):
-                          _SearchIntent(),
-                    },
-                    child: Actions(
-                      actions: {
-                        _SearchIntent: CallbackAction<_SearchIntent>(
-                          onInvoke: (_) {
-                            final route = Uri.tryParse(_activePath.value)?.path;
-                            if ([
-                              '/',
-                              '/login',
-                              '/register',
-                              '/live2d',
-                            ].contains(route)) {
-                              return null;
-                            }
-                            final navigatorContext =
-                                _navigator.currentState?.overlay?.context;
-                            if (navigatorContext != null) {
-                              showSiteSearch(
-                                navigatorContext,
-                                widget.controller,
-                                (path) => navigateSite(
-                                  navigatorContext,
-                                  widget.controller,
-                                  path,
-                                ),
-                              );
-                            }
-                            return null;
+  Widget build(BuildContext context) => AppThemeScope(
+    controller: _theme,
+    child: AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (_dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: SitePalette(
+              _dark,
+              season: _season.season,
+              newYear: _season.isNewYear,
+            ).background,
+          ),
+      child: AppUpdateScope(
+        controller: widget.updates,
+        child: SiteSeasonScope(
+          controller: _season,
+          child: SiteMusicScope(
+            music: _music,
+            child: SiteControllerScope(
+              controller: widget.controller,
+              child: SiteLocaleScope(
+                controller: _locale,
+                child: MaterialApp(
+                  themeAnimationDuration:
+                      WidgetsBinding
+                          .instance
+                          .platformDispatcher
+                          .accessibilityFeatures
+                          .disableAnimations
+                      ? Duration.zero
+                      : const Duration(milliseconds: 650),
+                  themeAnimationCurve: Curves.easeOutCubic,
+                  navigatorKey: _navigator,
+                  navigatorObservers: [_routeObserver],
+                  locale: _locale.locale,
+                  supportedLocales: const [
+                    Locale('zh'),
+                    Locale('ja'),
+                    Locale('en'),
+                  ],
+                  localizationsDelegates: const [
+                    GlobalMaterialLocalizations.delegate,
+                    GlobalWidgetsLocalizations.delegate,
+                    GlobalCupertinoLocalizations.delegate,
+                  ],
+                  builder: (context, child) => DesktopWindowScope(
+                    controller: widget.window,
+                    child: DesktopWindowShortcuts(
+                      controller: widget.window,
+                      child: Shortcuts(
+                        shortcuts: const {
+                          SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+                              _SearchIntent(),
+                          SingleActivator(
+                            LogicalKeyboardKey.keyK,
+                            control: true,
+                          ): _SearchIntent(),
+                        },
+                        child: Actions(
+                          actions: {
+                            _SearchIntent: CallbackAction<_SearchIntent>(
+                              onInvoke: (_) {
+                                final route = Uri.tryParse(_activePath.value)
+                                    ?.path;
+                                if ([
+                                  '/',
+                                  '/login',
+                                  '/register',
+                                  '/live2d',
+                                ].contains(route)) {
+                                  return null;
+                                }
+                                final navigatorContext =
+                                    _navigator.currentState?.overlay?.context;
+                                if (navigatorContext != null) {
+                                  showSiteSearch(
+                                    navigatorContext,
+                                    widget.controller,
+                                    (path) => navigateSite(
+                                      navigatorContext,
+                                      widget.controller,
+                                      path,
+                                    ),
+                                  );
+                                }
+                                return null;
+                              },
+                            ),
                           },
-                        ),
-                      },
-                      child: SiteChromeScope(
-                        controller: _chrome,
-                        child: Overlay.wrap(
-                          child: SiteVisitPopupOverlay(
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                child ?? const SizedBox(),
-                                Positioned(
-                                  right: 14,
-                                  bottom:
-                                      MediaQuery.sizeOf(context).width <= 860
-                                      ? 84
-                                      : 12,
-                                  child: ListenableBuilder(
-                                    listenable: Listenable.merge([
-                                      _activePath,
-                                      _modalOpen,
-                                    ]),
-                                    builder: (context, _) {
-                                      final path = _activePath.value;
-                                      final route =
-                                          Uri.tryParse(path)?.path ?? '/';
-                                      final hidden =
-                                          [
-                                            '/',
-                                            '/login',
-                                            '/register',
-                                            '/chatroom',
-                                            '/pixel',
-                                            '/room',
-                                            '/room/settings',
-                                            '/game',
-                                          ].contains(route) ||
-                                          route.startsWith('/room/shared/') ||
-                                          _modalOpen.value;
-                                      return Offstage(
-                                        offstage: hidden,
-                                        child: TickerMode(
-                                          enabled: !hidden,
-                                          child: SiteGuideButton(
-                                            controller: widget.controller,
-                                            path: path,
-                                            width:
-                                                MediaQuery.sizeOf(context)
-                                                        .width <=
-                                                    860
-                                                ? 56
-                                                : 110,
-                                            reduced:
-                                                hidden || !widget.loadNative,
-                                            dialogContext: () => _navigator
-                                                .currentState!
-                                                .overlay!
-                                                .context,
-                                            onGo: (next) => navigateSite(
-                                              _navigator
-                                                  .currentState!
-                                                  .overlay!
-                                                  .context,
-                                              widget.controller,
-                                              next,
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ],
+                          child: SiteChromeScope(
+                            controller: _chrome,
+                            child: Overlay.wrap(
+                              child: SiteVisitPopupOverlay(
+                                child: child ?? const SizedBox(),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
+                  title: '月读空间',
+                  debugShowCheckedModeBanner: false,
+                  scaffoldMessengerKey: _messenger,
+                  theme: siteTheme(
+                    _dark,
+                    season: _season.season,
+                    newYear: _season.isNewYear,
+                  ),
+                  initialRoute: widget.initialPath,
+                  onGenerateRoute: _route,
+                  onGenerateInitialRoutes: (name) => [
+                    _route(RouteSettings(name: name)),
+                  ],
                 ),
               ),
-              title: '月读空间',
-              debugShowCheckedModeBanner: false,
-              scaffoldMessengerKey: _messenger,
-              theme: siteTheme(_dark, season: _season.season),
-              initialRoute: widget.initialPath,
-              onGenerateRoute: _route,
-              onGenerateInitialRoutes: (name) => [
-                _route(RouteSettings(name: name)),
-              ],
             ),
           ),
         ),
@@ -460,7 +444,9 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
     final path = nativeSitePath(Uri.parse(requested));
     return MaterialPageRoute<void>(
       settings: RouteSettings(
-        name: path?.startsWith('/fushi/') == true
+        name:
+            (path?.startsWith('/fushi/') == true ||
+                Uri.tryParse(requested)?.path == '/register' && path != null)
             ? Uri.parse(path!).path
             : path ?? requested,
         arguments: settings.arguments,
@@ -470,12 +456,32 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
         void go(String value) =>
             navigateSite(context, widget.controller, value);
         final c = widget.controller;
+        if (route == '/') {
+          return AccessPage(
+            loadNative: widget.loadNative,
+            onGo: (value) {
+              if (value == '/hub') {
+                Navigator.of(context).pushReplacementNamed('/hub');
+              } else {
+                go(value);
+              }
+            },
+          );
+        }
         if (route?.startsWith('/fushi/') == true) {
           return FushiConnectPage(
             room: c,
             path: Uri.parse(path!),
             onGo: go,
             onTheme: _toggleTheme,
+          );
+        }
+        if (route == '/design-system') {
+          return DesignSystemPage(
+            controller: c,
+            onGo: go,
+            onTheme: _toggleTheme,
+            section: Uri.parse(path!).fragment,
           );
         }
         if (route == '/download') {
@@ -511,25 +517,37 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
             onTheme: _toggleTheme,
           );
         }
-        if (route == '/drift' || route == '/admin/drift') {
+        if (route == '/drift') {
           return DriftPage(
             controller: c,
             onGo: go,
             onTheme: _toggleTheme,
             path: path!,
-            admin: route == '/admin/drift',
           );
         }
         if (route == '/game') {
           return GameCenterPage(controller: c, onGo: go, onTheme: _toggleTheme);
         }
         if (route == '/game/gomoku') {
-          return GomokuPage(controller: c, onGo: go, onTheme: _toggleTheme);
-        }
-        if (route == '/game/kaguya-run') {
-          return GamePage(
+          return GomokuPage(
             controller: c,
             path: path!,
+            onGo: go,
+            onTheme: _toggleTheme,
+            loadNative: widget.loadNative,
+          );
+        }
+        if (route == '/game/kaguya-run') {
+          if (Uri.parse(path!).queryParameters['play'] != '1') {
+            return MoonPracticePage(
+              controller: c,
+              onGo: go,
+              onTheme: _toggleTheme,
+            );
+          }
+          return GamePage(
+            controller: c,
+            path: path,
             onGo: go,
             onTheme: _toggleTheme,
           );
@@ -607,7 +625,12 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
           );
         }
         if (route == '/user') {
-          return UserCenterPage(controller: c, onGo: go, onTheme: _toggleTheme);
+          return UserCenterPage(
+            controller: c,
+            onGo: go,
+            onTheme: _toggleTheme,
+            path: path!,
+          );
         }
         if (route == '/payments') {
           return PaymentsPage(
@@ -615,6 +638,7 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
             onGo: go,
             onTheme: _toggleTheme,
             orderId: Uri.parse(path!).queryParameters['order'],
+            section: Uri.parse(path).fragment,
           );
         }
         if (route == '/admin/play-testing' ||
@@ -639,6 +663,8 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
           return RoomSettingsPage(
             controller: widget.controller,
             guidedSetup: Uri.parse(path).queryParameters['setup'] == '1',
+            resumeSiteSetup:
+                Uri.parse(path).queryParameters['service'] == 'site',
             initialSection: roomSections.containsKey(section)
                 ? section!
                 : 'overview',
@@ -649,7 +675,24 @@ class _TsukuyomiAppState extends State<TsukuyomiApp>
           return ChatroomPage(
             controller: c,
             onGo: go,
+            onTheme: _toggleTheme,
             channel: Uri.parse(path!).queryParameters['channel'],
+          );
+        }
+        if (route == '/mine' || route == '/picks') {
+          return EditionLibraryPage(
+            controller: c,
+            path: path!,
+            onGo: go,
+            onTheme: _toggleTheme,
+          );
+        }
+        if (const {'/pages', '/about', '/online'}.contains(route)) {
+          return EditionDirectoryPage(
+            controller: c,
+            path: route!,
+            onGo: go,
+            onTheme: _toggleTheme,
           );
         }
         if (route == '/hub') {

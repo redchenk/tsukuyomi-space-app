@@ -1,16 +1,13 @@
-import 'dart:convert';
-import 'dart:ui' as ui;
-
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
-import '../../core/room_archive.dart';
 import '../../core/room_files.dart';
-import 'room_controller.dart';
+import '../../core/room_diary_conversation.dart';
+import '../../core/site_localization.dart';
 import 'room_style.dart';
+import 'room_controller.dart';
+
+export 'room_share_dialog.dart' show shareRoomTurn;
 
 Future<void> editRoomTurn(
   BuildContext context,
@@ -75,22 +72,77 @@ class _EndConversation extends StatefulWidget {
 }
 
 class _EndConversationState extends State<_EndConversation> {
-  bool working = false;
-  String error = '';
-  Future<void> finish(bool skip) async {
+  bool reading = true, working = false, exporting = false;
+  String error = '', notice = '';
+  int? count;
+  Map<String, dynamic>? entry;
+  RoomController get c => widget.controller;
+  late final String owner;
+  @override
+  void initState() {
+    super.initState();
+    owner = c.scope;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _read();
+    });
+  }
+
+  Future<void> _read() async {
     setState(() {
-      working = true;
+      reading = true;
       error = '';
     });
     try {
-      await widget.controller.finishDiary(withoutDiary: skip);
+      final total = await c.diaryMessageCount();
+      if (!mounted || owner != c.scope) return;
+      if (total == 0 && c.pendingDiary == null) {
+        throw const ApiFailure('本次还没有可记录的对话，先说一句吧。');
+      }
+      setState(() => count = total);
+    } catch (e) {
       if (mounted) {
+        setState(() => error = e is ApiFailure ? e.message : '完整对话读取失败，请重试');
+      }
+    } finally {
+      if (mounted) setState(() => reading = false);
+    }
+  }
+
+  Future<void> _export() async {
+    if (exporting || owner != c.scope) return;
+    setState(() => exporting = true);
+    try {
+      final ok = await exportDiaryArchive(
+        context,
+        c.workspace.archive.exportText(),
+      );
+      if (mounted) setState(() => notice = ok ? '存档已导出' : '已取消导出');
+    } catch (_) {
+      if (mounted) setState(() => notice = '导出失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
+  Future<void> finish(bool skip) async {
+    if (working || reading || owner != c.scope) return;
+    setState(() {
+      working = true;
+      error = notice = '';
+    });
+    try {
+      final result = await c.finishDiary(withoutDiary: skip);
+      if (!mounted || owner != c.scope) return;
+      if (skip) {
         Navigator.pop(context);
-        if (!skip) widget.onDiary();
+      } else {
+        setState(() => entry = result);
       }
     } catch (e) {
       if (mounted) {
-        setState(() => error = e is ApiFailure ? e.message : '生成失败，对话已保留，请重试');
+        setState(
+          () => error = e is ApiFailure ? e.message : '日记同步尚未完成，原对话已保留，请重试',
+        );
       }
     } finally {
       if (mounted) setState(() => working = false);
@@ -99,360 +151,165 @@ class _EndConversationState extends State<_EndConversation> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !working,
+    canPop: !working && !exporting,
     child: AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) => AlertDialog(
-        title: const Text('把这段聊天写成日记？'),
-        content: SizedBox(
-          width: 520,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  working
-                      ? widget.controller.diaryStatus
-                      : '结束后会清空当前聊天，记忆和已经保存的日记会保留。',
-                ),
-                if (working) ...[
-                  const SizedBox(height: 16),
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text(widget.controller.diaryText),
-                ],
-                if (error.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Text(
-                      error,
+      animation: c,
+      builder: (context, _) {
+        final p = RoomStyle(context);
+        final ready = entry;
+        final cloud = c.account != null && !c.settings.demo;
+        final close = TextButton(
+          onPressed: exporting ? null : () => Navigator.pop(context),
+          child: const SiteText('继续聊天'),
+        );
+        final export = TextButton(
+          onPressed: exporting ? null : _export,
+          child: const SiteText('导出存档'),
+        );
+        if (owner != c.scope || (cloud && c.sessionExpired)) {
+          return AlertDialog(
+            title: const SiteText('登录状态已变化，请重试'),
+            actions: [close],
+          );
+        }
+        final preview = ready != null;
+        return AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
+          backgroundColor: p.surface,
+          title: preview
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${ready['characterName'] ?? '八千代'} · 日记',
+                      style: TextStyle(fontSize: 15, color: p.accent),
+                    ),
+                    Text(
+                      '${ready['date']}  ${ready['time']}',
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                        color: p.ink,
+                        fontSize: 20,
+                        fontFamily: RoomStyle.serif,
                       ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: working
-            ? [
-                TextButton(
-                  onPressed: widget.controller.cancelDiary,
-                  child: const Text('停止生成并保留对话'),
-                ),
-              ]
-            : [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('继续聊天'),
-                ),
-                TextButton(
-                  onPressed: () => finish(true),
-                  child: const Text('不生成日记，直接结束'),
-                ),
-                FilledButton(
-                  onPressed: () => finish(false),
-                  child: Text(error.isEmpty ? '生成日记并结束' : '重试保存日记'),
-                ),
-              ],
-      ),
-    ),
-  );
-}
-
-Future<void> shareRoomTurn(
-  BuildContext context,
-  RoomController c,
-  ChatTurn turn,
-) => showDialog<void>(
-  context: context,
-  builder: (context) => _RoomShare(controller: c, turn: turn),
-);
-
-class _RoomShare extends StatefulWidget {
-  const _RoomShare({required this.controller, required this.turn});
-  final RoomController controller;
-  final ChatTurn turn;
-  @override
-  State<_RoomShare> createState() => _RoomShareState();
-}
-
-class _RoomShareState extends State<_RoomShare> {
-  final card = GlobalKey();
-  final title = TextEditingController(text: '与八千代的一次对话');
-  String error = '', link = '', shareKey = '';
-  bool busy = false;
-  late final owner = widget.controller.scope;
-  String get cacheKey => '$owner.share.${widget.turn.id}';
-  @override
-  void initState() {
-    super.initState();
-    _restoreShare();
-  }
-
-  Future<void> _restoreShare() async {
-    try {
-      final raw = await widget.controller.storage.draft(cacheKey);
-      if (raw.isEmpty || !mounted || owner != widget.controller.scope) return;
-      final saved = jsonMap(jsonDecode(raw));
-      setState(() {
-        shareKey = '${saved['shareKey'] ?? ''}';
-        link = '${saved['link'] ?? ''}';
-        title.text = '${saved['title'] ?? '与八千代的一次对话'}';
-      });
-    } catch (_) {
-      if (mounted) setState(() => error = '上次分享记录读取失败，可重新创建链接');
-    }
-  }
-
-  Future<void> _saveShare() => widget.controller.storage.saveDraft(
-    cacheKey,
-    jsonEncode({
-      'shareKey': shareKey,
-      'link': link,
-      'title': title.text.trim(),
-    }),
-  );
-
-  @override
-  void dispose() {
-    title.dispose();
-    super.dispose();
-  }
-
-  Future<Uint8List> bytes() async {
-    await WidgetsBinding.instance.endOfFrame;
-    final boundary =
-        card.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 2);
-    try {
-      return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
-          .asUint8List();
-    } finally {
-      image.dispose();
-    }
-  }
-
-  Future<void> run(Future<void> Function() action) async {
-    setState(() {
-      busy = true;
-      error = '';
-    });
-    try {
-      if (owner != widget.controller.scope) {
-        throw const ApiFailure('账号已切换，请重新打开分享');
-      }
-      await action();
-    } catch (e) {
-      if (mounted) {
-        setState(() => error = e is ApiFailure ? e.message : '分享失败，请重试');
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> publish() async {
-    final c = widget.controller;
-    if (title.text.trim().isEmpty) throw const ApiFailure('请填写分享标题');
-    if (!c.workspace.online) throw const ApiFailure('请登录并联网后创建分享链接');
-    await c.sync();
-    if (c.turns.any((v) => v.id == widget.turn.id && v.pending)) {
-      throw const ApiFailure('请先完成对话同步');
-    }
-    final data = await bytes();
-    final asset = jsonMap(
-      (await c.workspace.request('POST', '/api/assets', {
-        'dataUrl': 'data:image/png;base64,${base64Encode(data)}',
-        'fileName': 'room-${widget.turn.id}.png',
-        'mimeType': 'image/png',
-        'alt': title.text.trim(),
-        'storage': 'auto',
-        'collection': 'share-card',
-      }))['data'],
-    );
-    if (owner != c.scope) throw const ApiFailure('账号已切换');
-    final share = jsonMap(
-      (await c.workspace.request('POST', '/api/room/shares', {
-        'turnId': widget.turn.id,
-        'title': title.text.trim(),
-        'ogImageAssetId': asset['id'],
-        'scene': c.workspace.world,
-      }))['data'],
-    );
-    if (owner != c.scope) throw const ApiFailure('账号已切换');
-    if (mounted) {
-      setState(() {
-        shareKey = '${share['shareKey']}';
-        link = endpointUri(c.settings.siteUrl)
-            .resolve('${share['path']}')
-            .toString();
-      });
-      await _saveShare();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text('分享这段相遇', style: TextStyle(fontSize: 22)),
-                    ),
-                    IconButton(
-                      tooltip: '关闭分享',
-                      onPressed: busy ? null : () => Navigator.pop(context),
-                      icon: const Icon(CupertinoIcons.xmark),
                     ),
                   ],
+                )
+              : SiteText(
+                  working
+                      ? '正在结束聊天'
+                      : reading
+                      ? '正在读取本次完整对话…'
+                      : c.pendingDiary != null
+                      ? '上次日记已保留'
+                      : '结束本次聊天，并写一篇日记？',
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: title,
-                  enabled: !busy && link.isEmpty,
-                  maxLength: 80,
-                  decoration: const InputDecoration(labelText: '分享标题'),
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 12),
-                RepaintBoundary(
-                  key: card,
-                  child: Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: const Color(0xfff2edf9),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: DefaultTextStyle(
-                      style: const TextStyle(
-                        color: Color(0xff393047),
-                        fontSize: 14,
-                        height: 1.7,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const CharacterAvatar(size: 48, radius: 14),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Text(
-                                  '月读空间\n${title.text.trim()}',
-                                  style: const TextStyle(fontSize: 16),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 24),
-                          Text(
-                            '你：${widget.turn.user}',
-                            maxLines: 8,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 18),
-                          Text(
-                            '八千代：${widget.turn.assistant}',
-                            maxLines: 18,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 24),
-                          Text(
-                            '${widget.turn.createdAt.toLocal().toString().substring(0, 16)} · TSUKUYOMI SPACE',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Color(0xff766987),
-                            ),
-                          ),
-                        ],
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (preview) ...[
+                    SelectableText(
+                      cleanDiaryContent(ready['content'] as String),
+                      style: TextStyle(
+                        color: p.ink,
+                        fontFamily: RoomStyle.serif,
+                        fontSize: 17,
+                        height: 1.9,
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                if (link.isNotEmpty) SelectableText(link),
-                if (error.isNotEmpty)
-                  Text(
-                    error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                    const SizedBox(height: 20),
+                    SiteText(
+                      c.diaryStatus,
+                      style: TextStyle(color: p.muted, fontSize: 13),
                     ),
-                  ),
-                if (busy) const LinearProgressIndicator(),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    OutlinedButton(
-                      onPressed: busy
-                          ? null
-                          : () => run(() async {
-                              final data = await bytes();
-                              if (!context.mounted) return;
-                              await exportRoomFile(
-                                context,
-                                data,
-                                'tsukuyomi-${widget.turn.id}.png',
-                                'image/png',
-                              );
-                            }),
-                      child: const Text('保存图片'),
+                  ] else if (reading || working) ...[
+                    SiteText(
+                      reading
+                          ? (cloud ? '会合并同一账号在各设备上的已同步消息。' : '正在读取本机对话')
+                          : c.diaryStatus,
                     ),
-                    if (link.isEmpty)
-                      FilledButton(
-                        onPressed: busy ? null : () => run(publish),
-                        child: const Text('创建公开分享链接'),
-                      ),
-                    if (link.isNotEmpty) ...[
-                      FilledButton(
-                        onPressed: () =>
-                            Clipboard.setData(ClipboardData(text: link)),
-                        child: const Text('复制链接'),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => run(() async {
-                                await widget.controller.workspace.request(
-                                  'DELETE',
-                                  '/api/room/shares/${Uri.encodeComponent(shareKey)}',
-                                );
-                                if (mounted) {
-                                  setState(() {
-                                    link = '';
-                                    shareKey = '';
-                                  });
-                                  await _saveShare();
-                                }
-                              }),
-                        child: const Text('撤销链接'),
-                      ),
+                    const SizedBox(height: 16),
+                    const LinearProgressIndicator(),
+                    if (working && c.diaryText.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(c.diaryText),
                     ],
+                  ] else if (error.isNotEmpty) ...[
+                    SiteText(error, style: TextStyle(color: p.danger)),
+                    const SizedBox(height: 12),
+                    SiteText(
+                      c.pendingDiary != null
+                          ? '重试不会重复生成日记。'
+                          : '对话仍保留，网络恢复后可以重试。',
+                    ),
+                  ] else if (c.pendingDiary != null)
+                    const SiteText('重试会确认上次的保存结果，不会再次生成日记。')
+                  else ...[
+                    SiteText(
+                      '将根据本次完整的 $count 条对话生成日记${cloud ? "（含其他设备已同步的聊天）" : ""}。',
+                    ),
+                    const SizedBox(height: 12),
+                    const SiteText('结束后会清空当前聊天，记忆和已经保存的日记会保留。'),
                   ],
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  '创建链接后，持有链接的人可以查看这一轮对话。',
-                  style: TextStyle(fontSize: 11),
-                ),
-              ],
+                  if (notice.isNotEmpty)
+                    SiteText(notice, style: TextStyle(color: p.accent)),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
+          actions: preview
+              ? [
+                  export,
+                  TextButton(
+                    onPressed: exporting
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            widget.onDiary();
+                          },
+                    child: const SiteText('打开日记本'),
+                  ),
+                  close,
+                ]
+              : working
+              ? [
+                  if (c.canCancelDiary)
+                    TextButton(
+                      onPressed: c.cancelDiary,
+                      child: const SiteText('停止生成并保留对话'),
+                    ),
+                ]
+              : reading
+              ? [close]
+              : [
+                  if (error.isNotEmpty) export,
+                  close,
+                  if (count != null)
+                    TextButton(
+                      onPressed: exporting ? null : () => finish(true),
+                      child: const SiteText('结束但不写日记'),
+                    ),
+                  FilledButton(
+                    onPressed: exporting
+                        ? null
+                        : count == null
+                        ? _read
+                        : () => finish(false),
+                    child: SiteText(
+                      error.isNotEmpty || c.pendingDiary != null
+                          ? '重试'
+                          : '确认结束并写日记',
+                    ),
+                  ),
+                ],
+        );
+      },
     ),
   );
 }

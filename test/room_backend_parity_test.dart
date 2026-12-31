@@ -9,6 +9,31 @@ import 'package:tsukuyomi_space_app/features/room/room_controller.dart';
 
 import 'support/fakes.dart';
 
+class _ConcurrentDiary extends FakeChat {
+  _ConcurrentDiary(this.peer);
+  final SiteClient peer;
+  String transcript = '';
+  @override
+  Stream<String> reply(
+    RoomSettings settings,
+    List<ChatTurn> history,
+    String message,
+  ) async* {
+    transcript = message;
+    await peer.saveTurn(
+      siteFixtureOrigin,
+      ChatTurn(
+        id: 'parallel-diary-${DateTime.now().microsecondsSinceEpoch}',
+        user: '下一轮消息',
+        assistant: '留到明天写吧。',
+        createdAt: DateTime.now(),
+        memoryEnabled: false,
+      ),
+    );
+    yield '今天与来访者聊了月色。我们交换了当天的心情，我把这些轻轻的笑声记在这一页，等待下次重逢。';
+  }
+}
+
 void main() {
   test('Room actual website backend: images, optimistic edits, share revoke, diary sync and auth recovery', () async {
     const origin = siteFixtureOrigin;
@@ -22,13 +47,15 @@ void main() {
         model: 'fixture',
       );
     final chat = FakeChat();
+    final peer = SiteClient();
+    addTearDown(peer.dispose);
+    final writer = _ConcurrentDiary(peer);
     final c = RoomController(
       storage: store,
       chat: chat,
       site: site,
       voice: SilentVoice(),
-      diaryClientFactory: () =>
-          FakeChat()..answer = '今天与来访者聊了月色。我们交换了当天的心情，我把这些轻轻的笑声记在这一页，等待下次重逢。',
+      diaryClientFactory: () => writer,
     );
     await c.initialize();
     await c.login('e2e-user', 'e2e-password');
@@ -100,9 +127,17 @@ void main() {
     await c.workspace.archive.savePersona({'name': '日记测试作者'});
     await c.workspace.archive.sync();
     expect(c.workspace.archive.status, '已与网站同步');
+    peer.setSessionCookie(origin, site.cookie);
+    expect(await c.diaryMessageCount(), 4);
     final diary = await c.finishDiary();
+    expect(writer.transcript, contains('另一台设备修改'));
+    expect(writer.transcript, isNot(contains('过时修改')));
+    expect(writer.transcript, isNot(contains('下一轮消息')));
+    expect(diary?['conversationLength'], 4);
+    expect(diary?.containsKey('snapshot'), isFalse);
+    expect((await peer.history(origin)).single.user, '下一轮消息');
     expect(diary?['characterName'], '日记测试作者');
-    expect(c.turns, isEmpty);
+    expect(c.turns.single.user, '下一轮消息');
     final diaryRows =
         (await site.request(
               origin,

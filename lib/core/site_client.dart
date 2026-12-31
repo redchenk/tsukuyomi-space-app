@@ -6,6 +6,51 @@ import 'package:http/http.dart' as http;
 import 'models.dart';
 import 'room_events.dart';
 
+/// A server challenge is neither an authenticated account nor a durable
+/// credential. Only the initiating client can return it, to the same origin,
+/// on a completion or cancellation request.
+class SiteLoginChallenge extends ApiFailure {
+  SiteLoginChallenge._(this._client, this._origin, this._value)
+    : _expires = DateTime.now().add(const Duration(minutes: 5)),
+      super('请完成二次验证', status: 428);
+  final SiteClient _client;
+  final String _origin;
+  final DateTime _expires;
+  String? _value;
+  String _consumeFor(SiteClient client, String origin, String path) {
+    if (!identical(client, _client) ||
+        origin != _origin ||
+        !{
+          '/api/auth/two-factor/complete',
+          '/api/auth/two-factor/cancel',
+        }.contains(path) ||
+        _value == null ||
+        DateTime.now().isAfter(_expires)) {
+      throw const ApiFailure('验证已过期，请重新登录');
+    }
+    return _value!;
+  }
+
+  Future<void> cancel() async {
+    if (_value == null) return;
+    try {
+      final send = _client._request(
+        _origin,
+        'POST',
+        '/api/auth/two-factor/cancel',
+        null,
+        step: this,
+      );
+      _value = null;
+      await send;
+    } catch (_) {
+      /* A failed cancel also expires on the server. */
+    } finally {
+      _value = null;
+    }
+  }
+}
+
 abstract interface class SiteService {
   String? get cookie;
   set cookie(String? value);
@@ -257,6 +302,20 @@ class SiteClient
     );
   }
 
+  Future<Map<String, dynamic>> categoryChanges(
+    String site,
+    String revision,
+    Completer<void> cancel,
+  ) => _request(
+    site,
+    'GET',
+    revision.isEmpty
+        ? '/api/article-categories'
+        : '/api/article-categories/changes?revision=${Uri.encodeQueryComponent(revision)}',
+    null,
+    cancellation: cancel,
+  );
+
   Future<Map<String, dynamic>> _request(
     String site,
     String method,
@@ -264,6 +323,8 @@ class SiteClient
     Map<String, dynamic>? body, {
     bool official = false,
     bool privateTranslation = false,
+    Completer<void>? cancellation,
+    SiteLoginChallenge? step,
     String? account,
   }) async {
     final base = endpointUri(site);
@@ -283,17 +344,33 @@ class SiteClient
           '/api/messages/liked',
         }.contains(target.path) &&
         !RegExp(r'^/api/articles/[^/]+/live/[^/]+$').hasMatch(target.path) &&
+        !RegExp(
+          r'^/api/(?:live/[^/]+/)?(?:assets/gallery/|messages/(?:bookmarks?|saved|mine|liked)(?:/|$))',
+        ).hasMatch(target.path) &&
+        !const {'mine', 'saved'}.contains(target.queryParameters['sort']) &&
+        !target.queryParameters.keys.any(
+          const {
+            'scope',
+            'listing',
+            'saved',
+            'mine',
+            'bookmarked',
+            'liked',
+          }.contains,
+        ) &&
         const {'GET', 'HEAD'}.contains(method) &&
         RegExp(
           r'^/api/(?:live/[^/]+/)?(?:settings|hub-preview|articles|messages|assets/gallery|pixel-art|friend-links)(?:[/?#]|$)',
         ).hasMatch(path)) {
       target = base.resolve('/en-api${path.substring(4)}');
     }
+    final stepCookie = step?._consumeFor(this, base.origin, target.path);
     final revision = _revision, musicEpoch = _musicEpoch;
     final musicRequest = target.path.startsWith('/api/music/');
     final musicLoginRequest = target.path.startsWith('/api/music/qr');
-    final sessionCookie = _cookieFor(base.origin);
-    final abort = Completer<void>();
+    final publicCatalog = method == 'GET' && target.path == '/api/app/releases';
+    final sessionCookie = publicCatalog ? null : _cookieFor(base.origin);
+    final abort = cancellation ?? Completer<void>();
     final req =
         http.AbortableRequest(method, target, abortTrigger: abort.future)
           ..followRedirects = false
@@ -304,14 +381,17 @@ class SiteClient
             'X-Requested-With': 'XMLHttpRequest',
             'Cache-Control': 'no-cache',
             'X-Official-Expected-Account': ?account,
-            if (sessionCookie != null ||
-                readerCookies.containsKey(base.origin) ||
-                visitorCookies.containsKey(base.origin) ||
-                (musicRequest &&
-                    _musicOrigin == base.origin &&
-                    _musicCookie != null))
+            if (!publicCatalog &&
+                (stepCookie != null ||
+                    sessionCookie != null ||
+                    readerCookies.containsKey(base.origin) ||
+                    visitorCookies.containsKey(base.origin) ||
+                    (musicRequest &&
+                        _musicOrigin == base.origin &&
+                        _musicCookie != null)))
               'Cookie': [
                 ?sessionCookie,
+                ?stepCookie,
                 if (musicRequest && _musicOrigin == base.origin) ?_musicCookie,
                 if (readerCookies.containsKey(base.origin))
                   readerCookies[base.origin]!,
@@ -321,21 +401,36 @@ class SiteClient
           });
     if (body != null) req.body = jsonEncode(body);
     try {
-      final response = await (() async {
-        final stream = await _client.send(req);
-        final bytes = <int>[];
-        await for (final chunk in stream.stream) {
-          bytes.addAll(chunk);
-          if (bytes.length > 12 * 1024 * 1024) {
-            throw const ApiFailure('站点响应过大');
-          }
+      final response =
+          await (() async {
+            final stream = await _client.send(req);
+            final bytes = <int>[];
+            await for (final chunk in stream.stream) {
+              bytes.addAll(chunk);
+              if (bytes.length > 12 * 1024 * 1024) {
+                throw const ApiFailure('站点响应过大');
+              }
+            }
+            return http.Response.bytes(
+              bytes,
+              stream.statusCode,
+              headers: stream.headers,
+            );
+          })().timeout(
+            publicCatalog
+                ? const Duration(seconds: 8)
+                : musicRequest
+                ? const Duration(seconds: 15)
+                : timeout,
+          );
+      if (publicCatalog) {
+        if (response.statusCode != 200) throw const ApiFailure('无法获取发行信息');
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        if (data is! Map<String, dynamic> || data['success'] != true) {
+          throw const ApiFailure('发行信息有误');
         }
-        return http.Response.bytes(
-          bytes,
-          stream.statusCode,
-          headers: stream.headers,
-        );
-      })().timeout(musicRequest ? const Duration(seconds: 15) : timeout);
+        return data;
+      }
       // Visitor identity belongs to the browser installation, independently of
       // login. Preserve a late visitor Set-Cookie even if its account changed.
       final visitor = RegExp(r'(?:^|,\s*)tsukuyomi_visitor=([^;,\s]*)')
@@ -364,6 +459,11 @@ class SiteClient
             '/api/auth/login',
             '/api/auth/register',
             '/api/auth/password/reset',
+            '/api/auth/two-factor/complete',
+            '/api/auth/two-factor/cancel',
+            '/api/auth/two-factor/setup',
+            '/api/auth/two-factor/enable',
+            '/api/auth/two-factor/disable',
           }.contains(target.path)) {
         onUnauthorized?.call();
       }
@@ -398,6 +498,20 @@ class SiteClient
           status: response.statusCode,
         );
       }
+      if (response.statusCode == 428 &&
+          json['twoFactorRequired'] == true &&
+          target.path == '/api/auth/login' &&
+          method == 'POST') {
+        final matches = RegExp(
+          r'(?:^|,\s*)((?:__Host-)?tsukuyomi_step=[a-f0-9]{64})(?:;|,|$)',
+        ).allMatches(response.headers['set-cookie'] ?? '').toList();
+        if (matches.length != 1 ||
+            (matches.single[1]!.startsWith('__Host-') &&
+                base.scheme != 'https')) {
+          throw const ApiFailure('未收到有效的二次验证凭证，请重新登录');
+        }
+        throw SiteLoginChallenge._(this, base.origin, matches.single[1]!);
+      }
       if (response.statusCode >= 300 ||
           (!official && !privateTranslation && json['success'] != true)) {
         throw ApiFailure(
@@ -407,6 +521,7 @@ class SiteClient
               ? json['message']
               : '站点请求失败',
           status: response.statusCode,
+          code: json['code'] is String ? json['code'] as String : null,
         );
       }
       final setCookie = response.headers['set-cookie'] ?? '';
@@ -482,11 +597,23 @@ class SiteClient
     String site,
     Map<String, dynamic> body, {
     String path = '/api/auth/login',
+    SiteLoginChallenge? challenge,
   }) async {
     final previousCookie = cookie, previousOrigin = _cookieOrigin;
     cookie = null;
     try {
-      final account = _account(await _data(site, 'POST', path, body));
+      if (path == '/api/auth/two-factor/complete' && challenge == null) {
+        throw const ApiFailure('验证已过期，请重新登录');
+      }
+      final response = await _request(
+        site,
+        'POST',
+        path,
+        body,
+        step: challenge,
+      );
+      challenge?._value = null;
+      final account = _account(response['data']);
       if (cookie == null) throw const ApiFailure('站点未返回会话，请检查服务地址');
       return account;
     } catch (_) {

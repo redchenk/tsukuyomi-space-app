@@ -8,7 +8,15 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../room/room_controller.dart';
-import '../room/room_style.dart';
+
+import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
+
+import '../../core/room_files.dart';
+import '../../core/site_theme.dart';
+import 'edition_data.dart';
+import 'gallery_artwork.dart';
+import 'native_site_shell.dart';
+import 'site_icon.dart';
 import 'asset_library_page.dart';
 import 'content_page_shell.dart';
 import 'login_dialog.dart';
@@ -17,6 +25,8 @@ import 'native_article_document.dart';
 import 'native_rich_text.dart';
 import 'native_asset_service.dart';
 import 'site_widgets.dart';
+
+part 'editor_desk.dart';
 
 class EditorPage extends StatefulWidget {
   const EditorPage({
@@ -36,7 +46,38 @@ class EditorPage extends StatefulWidget {
   State<EditorPage> createState() => _EditorPageState();
 }
 
-class _EditorPageState extends State<EditorPage> {
+class _EditorPageState extends State<EditorPage> with WidgetsBindingObserver {
+  final _draftScroll = ScrollController(), _proofScroll = ScrollController();
+  double _fraction = .465;
+  bool _details = false, _preparing = false;
+  String _lastOwner = '';
+  bool _routeActive = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeActive = ModalRoute.isCurrentOf(context) ?? true;
+    editor.categoriesVisible =
+        _routeActive &&
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+            AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    editor.categoriesVisible =
+        _routeActive && state == AppLifecycleState.resumed;
+    if (state != AppLifecycleState.resumed &&
+        editor.dirty &&
+        !editor.submitting &&
+        !editor.loading) {
+      unawaited(editor.saveDraft());
+    }
+  }
+
+  void _update(void Function() action) {
+    if (mounted) setState(action);
+  }
+
   late NativeArticleEditor editor;
   final inputs = {
     for (final key in ['title', 'read_time', 'excerpt', 'content'])
@@ -59,6 +100,7 @@ class _EditorPageState extends State<EditorPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     editor =
         widget.editor ?? NativeArticleEditor(widget.controller, widget.path);
     for (final entry in inputs.entries) {
@@ -112,7 +154,15 @@ class _EditorPageState extends State<EditorPage> {
       }
     }
     _syncingInputs = false;
-    _updatePreview();
+    final owner = editor.assets.scope;
+    if (_lastOwner != owner) {
+      _details = false;
+      _preparing = false;
+      _lastOwner = owner;
+      _updatePreview(immediately: true);
+    } else {
+      _updatePreview();
+    }
     setState(() {});
   }
 
@@ -120,17 +170,25 @@ class _EditorPageState extends State<EditorPage> {
   void didUpdateWidget(covariant EditorPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.path == widget.path) return;
+    editor.categoriesVisible = false;
     editor.removeListener(changed);
     if (oldWidget.editor == null) editor.dispose();
     editor =
         widget.editor ?? NativeArticleEditor(widget.controller, widget.path);
+    editor.categoriesVisible = _routeActive;
     editor.addListener(changed);
     editor.initialize();
   }
 
   @override
   void dispose() {
-    if (editor.dirty) unawaited(editor.saveDraft());
+    WidgetsBinding.instance.removeObserver(this);
+    _draftScroll.dispose();
+    _proofScroll.dispose();
+    if (editor.dirty && !editor.submitting && !editor.loading) {
+      unawaited(editor.saveDraft());
+    }
+    editor.categoriesVisible = false;
     editor.removeListener(changed);
     if (widget.editor == null) editor.dispose();
     for (final input in inputs.values) {
@@ -144,7 +202,7 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Future<void> go(String path) async {
-    if (leaving) return;
+    if (leaving || editor.submitting) return;
     if (editor.dirty) {
       final choice = await showDialog<bool>(
         context: context,
@@ -322,8 +380,10 @@ class _EditorPageState extends State<EditorPage> {
     );
     if (!mounted || owner != editor.assets.scope || asset == null) return;
     if (cover) {
-      editor.change('cover_image', nativeAssetUrl(asset, markdown: true));
-      editor.change('cover_image_asset_id', asset['id']);
+      editor.replaceFields({
+        'cover_image': nativeAssetUrl(asset, markdown: true),
+        'cover_image_asset_id': asset['id'],
+      });
     } else {
       if (editor.fields['content_format'] == 'html') {
         final url = const HtmlEscape(HtmlEscapeMode.attribute)
@@ -413,472 +473,224 @@ class _EditorPageState extends State<EditorPage> {
     if (value != null && mounted) insert(value);
   }
 
-  Widget input(String key, String label, {int lines = 1, int? maxLength}) =>
-      TextField(
+  Widget _source(int lines) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
+          format('加粗'),
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+          format('加粗'),
+      const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
+          format('斜体'),
+      const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
+          format('斜体'),
+      const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+          format('链接'),
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+          format('链接'),
+      const SingleActivator(
+        LogicalKeyboardKey.keyC,
+        meta: true,
+        shift: true,
+      ): () =>
+          insertSnippet('代码块'),
+      const SingleActivator(
+        LogicalKeyboardKey.keyC,
+        control: true,
+        shift: true,
+      ): () =>
+          insertSnippet('代码块'),
+    },
+    child: input('content', '文章正文', lines: lines),
+  );
+
+  Widget input(String key, String label, {int lines = 1, int? maxLength}) {
+    final heading = key == 'title',
+        body = key == 'content',
+        p = SitePalette.of(context);
+    final size = heading ? (_stacked ? 23.0 : 29.0) : 16.0;
+    return Semantics(
+      label: siteTranslate(context, label),
+      child: TextField(
         key: ValueKey('editor-$key'),
         controller: inputs[key],
-        maxLines: lines,
+        focusNode: body ? bodyFocus : null,
+        enabled: !editor.loading && !editor.submitting && !editor.published,
+        minLines: lines,
+        maxLines: body ? null : lines,
         maxLength: maxLength,
-        enabled: !editor.loading && !editor.submitting,
-        focusNode: key == 'content' ? bodyFocus : null,
-        inputFormatters:
-            key == 'content' && editor.fields['content_format'] == 'markdown'
+        style: TextStyle(
+          fontSize: size,
+          fontWeight: heading ? FontWeight.w700 : FontWeight.w400,
+          height: heading ? 1.4 : 1.8,
+          color: p.ink,
+        ),
+        inputFormatters: body && editor.fields['content_format'] == 'markdown'
             ? [NativeMarkdownListFormatter()]
             : null,
-        decoration: InputDecoration(
-          labelText: siteTranslate(context, label),
-          alignLabelWithHint: true,
-        ),
-      );
-  Widget _toolbar() => Material(
-    color: Theme.of(context).colorScheme.surface,
-    borderRadius: BorderRadius.circular(14),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Column(
+        decoration: heading || body
+            ? InputDecoration.collapsed(
+                hintText: siteTranslate(context, heading ? '文章标题' : '从第一句话写起…'),
+                hintStyle: TextStyle(
+                  color: p.muted.withValues(alpha: heading ? .72 : 1),
+                  fontWeight: heading ? FontWeight.w700 : FontWeight.w400,
+                  fontSize: size,
+                ),
+              ).copyWith(
+                counterText: '',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                filled: false,
+                contentPadding: EdgeInsets.zero,
+              )
+            : InputDecoration(
+                labelText: siteTranslate(context, label),
+                alignLabelWithHint: true,
+              ),
+      ),
+    );
+  }
+
+  Widget _previewContent() => _previewPane ??= RepaintBoundary(
+    key: const Key('article-editor-preview'),
+    child: ValueListenableBuilder(
+      valueListenable: _preview,
+      builder: (ctx, value, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final entry in {
-                'write': '撰写',
-                'split': '分栏',
-                'preview': '预览',
-              }.entries)
-                ChoiceChip(
-                  label: SiteText(entry.value),
-                  selected: view == entry.key,
-                  onSelected: (_) {
-                    _updatePreview(immediately: true);
-                    setState(() => _view = entry.key);
-                  },
-                ),
-            ],
+          NativeRichText(
+            content: value.content,
+            format: value.format,
+            site: value.site,
+            onNavigate: go,
+            trackReading: false,
+            headers: value.cookie == null ? null : {'Cookie': value.cookie!},
           ),
-          Scrollbar(
-            controller: _formatScroll,
-            thumbVisibility: true,
-            trackVisibility: true,
-            child: SingleChildScrollView(
-              controller: _formatScroll,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  for (final action in [
-                    'H2',
-                    'H3',
-                    '加粗',
-                    '斜体',
-                    '删除线',
-                    '高亮',
-                    '防剧透',
-                    '引用',
-                    '列表',
-                    '有序列表',
-                    '代码',
-                    '链接',
-                    '分隔线',
-                  ])
-                    TextButton(
-                      onPressed: editor.submitting
-                          ? null
-                          : () => format(action),
-                      child: SiteText(action),
-                    ),
-                  PopupMenuButton<String>(
-                    tooltip: siteTranslate(context, '插入内容块'),
-                    onSelected: insertSnippet,
-                    itemBuilder: (_) => [
-                      for (final name in nativeMarkdownTemplates.keys)
-                        PopupMenuItem(value: name, child: SiteText(name)),
-                    ],
-                    child: const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: SiteText('内容块'),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => embed(false),
-                    child: const SiteText('媒体卡片'),
-                  ),
-                  TextButton(
-                    onPressed: () => embed(true),
-                    child: const Text('iframe'),
-                  ),
-                  FilledButton.tonal(
-                    onPressed: () => assetPicker(),
-                    child: const SiteText('上传 / 选择附件'),
-                  ),
-                ],
+          if (value.content.trim().isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 30),
+              child: SiteText(
+                '写下正文后，这里会显示实时预览。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: SitePalette.of(ctx).muted),
               ),
             ),
-          ),
         ],
       ),
     ),
   );
-
   @override
   Widget build(BuildContext context) {
     final writable =
         widget.controller.account != null && !widget.controller.sessionExpired;
-    final source = CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
-            format('加粗'),
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
-            format('加粗'),
-        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
-            format('斜体'),
-        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
-            format('斜体'),
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-            format('链接'),
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            format('链接'),
-        const SingleActivator(
-          LogicalKeyboardKey.keyC,
-          meta: true,
-          shift: true,
-        ): () =>
-            insertSnippet('代码块'),
-        const SingleActivator(
-          LogicalKeyboardKey.keyC,
-          control: true,
-          shift: true,
-        ): () =>
-            insertSnippet('代码块'),
-      },
-      child: input('content', '文章正文', lines: 22),
-    );
-    final preview = _previewPane ??= RepaintBoundary(
-      key: const Key('article-editor-preview'),
-      child: SiteCard(
-        child: ValueListenableBuilder(
-          valueListenable: _preview,
-          builder: (context, value, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.visibility_outlined, size: 18),
-                  SizedBox(width: 8),
-                  SiteText('预览'),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                siteTr(context, 'nativeEditorPreviewSync'),
-                style: TextStyle(fontSize: 12, color: RoomStyle(context).muted),
-              ),
-              const SizedBox(height: 18),
-              NativeRichText(
-                content: value.content,
-                format: value.format,
-                site: value.site,
-                onNavigate: go,
-                trackReading: false,
-                headers: value.cookie == null
-                    ? null
-                    : {'Cookie': value.cookie!},
-              ),
-              if (value.content.trim().isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Text(siteTr(context, 'nativeEditorPreviewEmpty')),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    final cover = '${editor.fields['cover_image'] ?? ''}';
+    final title = editor.id.isEmpty ? '文章编辑器' : '编辑文章';
     return PopScope(
-      canPop: leaving || !editor.dirty,
+      canPop: leaving || (!editor.dirty && !editor.submitting),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) go('/stage');
       },
-      child: ContentPageShell(
-        controller: widget.controller,
-        title: editor.id.isEmpty ? '创作文章' : '编辑文章',
-        onGo: go,
-        onTheme: widget.onTheme,
-        loading: editor.loading,
-        error: editor.error,
-        notice: editor.notice,
-        onRefresh: editor.initialize,
-        toolbar: writable && !editor.loading ? _toolbar() : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SiteText(
-              editor.id.isEmpty ? '写下新的创作' : '编辑文章',
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            if (!writable)
-              SiteCard(
-                child: Column(
-                  children: [
-                    const SiteText('登录后可以创作和编辑自己的文章'),
-                    FilledButton(
-                      onPressed: () async {
-                        await showSiteLogin(context, widget.controller);
-                        if (mounted) await editor.initialize();
-                      },
-                      child: const SiteText('去登录'),
-                    ),
-                  ],
-                ),
-              )
-            else if (!editor.loading && editor.error.isEmpty ||
-                !editor.loading && editor.categories.isNotEmpty) ...[
-              input('title', '标题', maxLength: 180),
-              const SizedBox(height: 12),
-              ExpansionTile(
-                key: const Key('article-metadata'),
-                title: const SiteText('文章信息'),
-                subtitle: const SiteText('分类、封面与摘要'),
-                tilePadding: EdgeInsets.zero,
-                children: [
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 12,
-                    children: [
-                      SizedBox(
-                        width: 240,
-                        child: DropdownButtonFormField<String>(
-                          initialValue:
-                              editor.allowedCategories.any(
-                                (item) =>
-                                    item['name'] == editor.fields['category'],
-                              )
-                              ? '${editor.fields['category']}'
-                              : null,
-                          decoration: InputDecoration(
-                            labelText: siteTranslate(context, '分类'),
-                          ),
-                          items: [
-                            for (final item in editor.allowedCategories)
-                              DropdownMenuItem(
-                                value: '${item['name']}',
-                                child: Text('${item['name']}'),
-                              ),
-                          ],
-                          onChanged: editor.submitting
-                              ? null
-                              : (value) => editor.change('category', value),
-                        ),
-                      ),
-                      SizedBox(width: 160, child: input('read_time', '阅读时长')),
-                      SizedBox(
-                        width: 200,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: '${editor.fields['content_format']}',
-                          decoration: InputDecoration(
-                            labelText: siteTranslate(context, '正文格式'),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'markdown',
-                              child: Text('Markdown'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'html',
-                              child: Text('HTML'),
-                            ),
-                          ],
-                          onChanged: editor.submitting
-                              ? null
-                              : (value) =>
-                                    editor.change('content_format', value),
-                        ),
-                      ),
-                      if (editor.moderator && editor.id.isNotEmpty)
-                        SizedBox(
-                          width: 180,
-                          child: DropdownButtonFormField<String>(
-                            initialValue: '${editor.fields['status']}',
-                            decoration: InputDecoration(
-                              labelText: siteTranslate(context, '发布状态'),
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'published',
-                                child: SiteText('已发布'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'draft',
-                                child: SiteText('站点草稿'),
-                              ),
-                            ],
-                            onChanged: editor.submitting
-                                ? null
-                                : (value) => editor.change('status', value),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  SiteCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SiteText('封面图片'),
-                        if (cover.isNotEmpty)
-                          SizedBox(
-                            height: 180,
-                            child: Image.network(
-                              endpointUri(widget.controller.settings.siteUrl)
-                                  .resolve(cover)
-                                  .toString(),
-                              fit: BoxFit.contain,
-                              headers:
-                                  endpointUri(
-                                            widget.controller.settings.siteUrl,
-                                          ).resolve(cover).origin ==
-                                          endpointUri(
-                                            widget.controller.settings.siteUrl,
-                                          ).origin &&
-                                      widget.controller.site.cookie != null
-                                  ? {'Cookie': widget.controller.site.cookie!}
-                                  : null,
-                              errorBuilder: (_, _, _) =>
-                                  const SiteText('封面暂时无法预览'),
-                            ),
-                          ),
-                        Wrap(
-                          children: [
-                            TextButton(
-                              onPressed: () => assetPicker(cover: true),
-                              child: const SiteText('上传 / 选择封面'),
-                            ),
-                            if (cover.isNotEmpty)
-                              TextButton(
-                                onPressed: () {
-                                  editor.change('cover_image', null);
-                                  editor.change('cover_image_asset_id', null);
-                                },
-                                child: const SiteText('移除封面'),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  input('excerpt', '摘要', lines: 3, maxLength: 200),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: editor.summarizing || editor.submitting
-                          ? null
-                          : editor.summarize,
-                      child: SiteText(editor.summarizing ? '正在生成…' : '自动生成摘要'),
-                    ),
-                  ),
-                  if (editor.summaryMessage.isNotEmpty)
-                    SiteText(editor.summaryMessage),
-                  const SizedBox(height: 12),
-                ],
-              ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, constraints) => view == 'preview'
-                    ? preview
-                    : view == 'split' && constraints.maxWidth >= 760
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+      child:
+          !writable ||
+              editor.loading ||
+              editor.categories.isEmpty && editor.error.isNotEmpty
+          ? ContentPageShell(
+              controller: widget.controller,
+              title: title,
+              onGo: go,
+              onTheme: widget.onTheme,
+              loading: editor.loading,
+              error: editor.error,
+              onRefresh: editor.initialize,
+              child: !writable
+                  ? SiteCard(
+                      child: Column(
                         children: [
-                          Expanded(child: source),
-                          const SizedBox(width: 18),
+                          const SiteText('登录后可以创作和编辑自己的文章'),
+                          FilledButton(
+                            onPressed: () async {
+                              await showSiteLogin(context, widget.controller);
+                              if (mounted &&
+                                  widget.controller.account != null &&
+                                  !editor.dirty) {
+                                await editor.initialize();
+                              }
+                            },
+                            child: const SiteText('去登录'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            )
+          : NativeSiteShell(
+              controller: widget.controller,
+              title: title,
+              onGo: go,
+              onTheme: widget.onTheme,
+              fixedViewport: true,
+              child: Focus(
+                onKeyEvent: _shortcut,
+                child: LayoutBuilder(
+                  builder: (ctx, box) {
+                    final p = SitePalette.of(ctx);
+                    final warnings = [
+                      if (editor.error.isNotEmpty) editor.error,
+                      if (editor.draftFailed || editor.draftConflict)
+                        editor.draftLabel,
+                      if (editor.hasPreviousDraft) editor.notice,
+                    ];
+                    final compact = box.maxHeight < 260;
+                    if (box.maxHeight < 95) return const SizedBox.shrink();
+                    return Material(
+                      color: p.low,
+                      child: Column(
+                        children: [
+                          if (!compact) _deskHead(),
+                          if (editor.submitting || _preparing)
+                            const LinearProgressIndicator(minHeight: 2),
+                          if (warnings.isNotEmpty && !compact)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              color: p.warning.withValues(alpha: .09),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SiteText(
+                                      warnings.join(' · '),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: p.warning),
+                                    ),
+                                  ),
+                                  if (editor.hasPreviousDraft)
+                                    TextButton(
+                                      onPressed: editor.restorePreviousDraft,
+                                      child: const SiteText('恢复本机草稿'),
+                                    )
+                                  else
+                                    TextButton(
+                                      onPressed: _export,
+                                      child: const SiteText('导出草稿'),
+                                    ),
+                                ],
+                              ),
+                            ),
                           Expanded(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 760),
-                              child: SingleChildScrollView(child: preview),
+                            child: AbsorbPointer(
+                              absorbing: editor.submitting || editor.published,
+                              child: _panes(),
                             ),
                           ),
                         ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          source,
-                          if (view == 'split') ...[
-                            const SizedBox(height: 18),
-                            preview,
-                          ],
-                        ],
                       ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text(
-                  siteTr(
-                    context,
-                    'nativeEditorCharacters',
-                    params: {'count': inputs['content']!.text.runes.length},
-                  ),
+                    );
+                  },
                 ),
               ),
-              ExpansionTile(
-                title: const SiteText('Markdown 语法指南'),
-                children: [
-                  for (final entry in nativeMarkdownTemplates.entries)
-                    ListTile(
-                      title: SiteText(entry.key),
-                      subtitle: SelectableText(entry.value),
-                      trailing: TextButton(
-                        onPressed: () => insert('\n\n${entry.value}\n\n'),
-                        child: const SiteText('插入示例'),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  FilledButton(
-                    onPressed: editor.submitting || editor.summarizing
-                        ? null
-                        : () async {
-                            final result = await editor.submit();
-                            if (mounted && result != null) {
-                              setState(() => leaving = true);
-                              widget.onGo('/stage');
-                            }
-                          },
-                    child: SiteText(
-                      editor.submitting
-                          ? '正在保存…'
-                          : editor.id.isEmpty
-                          ? '发布文章'
-                          : '保存更新',
-                    ),
-                  ),
-                  OutlinedButton(
-                    onPressed: editor.saveDraft,
-                    child: const SiteText('保存本机草稿'),
-                  ),
-                  TextButton(
-                    onPressed: editor.dirty ? editor.discardDraft : null,
-                    child: const SiteText('恢复站点内容'),
-                  ),
-                  TextButton(
-                    onPressed: () => go('/stage'),
-                    child: const SiteText('取消'),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
+            ),
     );
   }
 }

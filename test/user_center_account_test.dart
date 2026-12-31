@@ -69,6 +69,7 @@ Future<RoomController> mountAccount(
   WidgetTester tester,
   AccountProfileSite site, {
   double width = 1280,
+  String path = '/user',
 }) async {
   tester.view.physicalSize = Size(width, 1200);
   tester.view.devicePixelRatio = 1;
@@ -85,7 +86,7 @@ Future<RoomController> mountAccount(
   await room.login('alice', 'test-password');
   await tester.pumpWidget(
     MaterialApp(
-      home: UserCenterPage(controller: room, onGo: (_) {}),
+      home: UserCenterPage(path: path, controller: room, onGo: (_) {}),
     ),
   );
   await tester.pumpAndSettle();
@@ -155,6 +156,15 @@ void main() {
         await tester.tap(find.byKey(const Key('account-growth-link')));
         expect(destinations, ['/growth']);
         expect(find.text('新建投稿'), findsOneWidget);
+        if (find
+            .byKey(const Key('account-mobile-materials'))
+            .evaluate()
+            .isNotEmpty) {
+          final menu = find.byKey(const Key('account-mobile-materials'));
+          await tester.ensureVisible(menu);
+          await tester.tap(menu);
+          await tester.pumpAndSettle();
+        }
         expect(find.text('图库管理'), findsOneWidget);
         expect(find.text('附件库'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -337,6 +347,16 @@ void main() {
     },
   );
 
+  testWidgets('direct account tab links select the requested list', (
+    tester,
+  ) async {
+    final site = AccountProfileSite()
+      ..articles.add({'id': 42, 'title': '直接定位文章'});
+    await mountAccount(tester, site, path: '/user?tab=articles', width: 390);
+    expect(find.text('直接定位文章'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('articles refresh after returning from the native editor route', (
     tester,
   ) async {
@@ -413,7 +433,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('图库管理'), findsOneWidget);
       expect(find.text('附件库'), findsOneWidget);
-      expect(find.text('退出登录'), findsOneWidget);
+      expect(find.text('退出登录'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

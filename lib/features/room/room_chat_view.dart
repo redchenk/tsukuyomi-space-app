@@ -11,6 +11,7 @@ import 'deepseek_details.dart';
 import 'room_controller.dart';
 import 'room_message_cache.dart';
 import 'room_style.dart';
+import 'room_display.dart';
 import '../site/native_rich_text.dart';
 
 /// An individual image, question, reply bubble or action row. A long answer is
@@ -306,15 +307,27 @@ class RoomChatViewState extends State<RoomChatView> {
     if (changedConversation && atBottom) _scheduleFollow(pixels);
   }
 
-  void _attach(ScrollPosition position) =>
-      position.isScrollingNotifier.addListener(_scrolling);
+  // The Scrollable replaces its position when inherited dependencies change,
+  // even with a finger still down or a fling in flight. The Listener stays
+  // mounted across that replacement, so only it owns touch lifetimes.
+  final _touching = <int>{};
+  void _released(PointerEvent event) {
+    _touching.remove(event.pointer);
+    _scrolling();
+  }
+
+  void _attach(ScrollPosition position) {
+    position.isScrollingNotifier.addListener(_scrolling);
+    _scrolling();
+  }
+
   void _detach(ScrollPosition position) {
     position.isScrollingNotifier.removeListener(_scrolling);
-    widget.onScrollActivity?.call(false);
   }
 
   void _scrolling() => widget.onScrollActivity?.call(
-    _scroll.hasClients && _scroll.position.isScrollingNotifier.value,
+    _touching.isNotEmpty ||
+        _scroll.positions.any((p) => p.isScrollingNotifier.value),
   );
 
   void _follow() {
@@ -455,58 +468,66 @@ class RoomChatViewState extends State<RoomChatView> {
   Widget build(BuildContext context) => Column(
     children: [
       Expanded(
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (notification) {
-            if (notification.depth == 0 &&
-                notification.metrics.axis == Axis.vertical &&
-                notification.metrics.extentAfter < 16 &&
-                _unread.value) {
-              _unread.value = false;
-            }
-            return false;
+        child: Listener(
+          onPointerDown: (e) {
+            _touching.add(e.pointer);
+            _scrolling();
           },
-          child: RepaintBoundary(
-            key: const Key('chat-scroll-repaint'),
-            child: CustomScrollView(
-              key: ValueKey('conversation:$_scope'),
-              controller: _scroll,
-              center: _center,
-              anchor: 1,
-              scrollCacheExtent: ScrollCacheExtent.pixels(
-                widget.mobile ? 240 : 320,
+          onPointerUp: _released,
+          onPointerCancel: _released,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth == 0 &&
+                  notification.metrics.axis == Axis.vertical &&
+                  notification.metrics.extentAfter < 16 &&
+                  _unread.value) {
+                _unread.value = false;
+              }
+              return false;
+            },
+            child: RepaintBoundary(
+              key: const Key('chat-scroll-repaint'),
+              child: CustomScrollView(
+                key: ValueKey('conversation:$_scope'),
+                controller: _scroll,
+                center: _center,
+                anchor: 1,
+                scrollCacheExtent: ScrollCacheExtent.pixels(
+                  widget.mobile ? 240 : 320,
+                ),
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: widget.mobile ? 16 : 1,
+                    ),
+                    sliver: _rows(
+                      _index.history,
+                      title: c.sharedConversation != null,
+                    ),
+                  ),
+                  SliverPadding(
+                    key: _center,
+                    padding: EdgeInsets.fromLTRB(
+                      widget.mobile ? 16 : 1,
+                      0,
+                      widget.mobile ? 16 : 1,
+                      6,
+                    ),
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        _rows(_index.recent),
+                        if (c.generating)
+                          _RoomStreamingSliver(
+                            controller: c,
+                            mobile: widget.mobile,
+                            onNavigate: widget.onNavigate,
+                            onNotice: widget.onNotice,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              slivers: [
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: widget.mobile ? 16 : 1,
-                  ),
-                  sliver: _rows(
-                    _index.history,
-                    title: c.sharedConversation != null,
-                  ),
-                ),
-                SliverPadding(
-                  key: _center,
-                  padding: EdgeInsets.fromLTRB(
-                    widget.mobile ? 16 : 1,
-                    0,
-                    widget.mobile ? 16 : 1,
-                    6,
-                  ),
-                  sliver: SliverMainAxisGroup(
-                    slivers: [
-                      _rows(_index.recent),
-                      if (c.generating)
-                        _RoomStreamingSliver(
-                          controller: c,
-                          mobile: widget.mobile,
-                          onNavigate: widget.onNavigate,
-                          onNotice: widget.onNotice,
-                        ),
-                    ],
-                  ),
-                ),
-              ],
             ),
           ),
         ),
@@ -546,10 +567,7 @@ class _RoomPendingStatus extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 10),
     child: SiteText(
       '已保存在本机 · 等待同步',
-      style: TextStyle(
-        fontSize: 10,
-        color: mobile ? Colors.white : RoomStyle(context).muted,
-      ),
+      style: TextStyle(fontSize: 10, color: RoomStyle(context).muted),
     ),
   );
 }
@@ -769,10 +787,7 @@ class RoomChatBubble extends StatelessWidget {
                           children: [
                             SiteText(
                               '八千代',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: mobile ? Colors.white : p.muted,
-                              ),
+                              style: TextStyle(fontSize: 10, color: p.muted),
                             ),
                             if (!mobile) ...[
                               const SizedBox(width: 5),
@@ -800,21 +815,13 @@ class RoomChatBubble extends StatelessWidget {
                         vertical: 11,
                       ),
                       decoration: BoxDecoration(
-                        color: mobile
-                            ? Colors.transparent
-                            : user
-                            ? Color.alphaBlend(
-                                p.accent.withValues(alpha: .12),
-                                mobile ? p.glass : p.surface,
-                              )
-                            : mobile
-                            ? p.glass
-                            : p.soft,
-                        border: Border.all(
-                          color: mobile
-                              ? Colors.transparent
-                              : p.line.withValues(alpha: .65),
-                        ),
+                        color: user
+                            ? (p.dark
+                                  ? const Color(0xff215258)
+                                  : const Color(0xffcef2ec))
+                            : (p.dark
+                                  ? const Color(0x21ffffff)
+                                  : const Color(0xdfffffff)),
                         borderRadius: BorderRadius.only(
                           topLeft: Radius.circular(user ? 20 : 4),
                           topRight: Radius.circular(user ? 4 : 20),
@@ -825,6 +832,12 @@ class RoomChatBubble extends StatelessWidget {
                       child: markdown
                           ? NativeRichText(
                               content: text,
+                              readerSize:
+                                  (RoomDisplayScope.of(context).bubble -
+                                          (mobile ? 1 : 0))
+                                      .clamp(14, 22)
+                                      .toDouble(),
+                              serif: false,
                               format: format,
                               trackReading: false,
                               site: c.settings.siteUrl,
@@ -833,9 +846,17 @@ class RoomChatBubble extends StatelessWidget {
                           : SelectableText(
                               text,
                               style: TextStyle(
-                                fontSize: mobile ? 14 : 13,
+                                fontSize:
+                                    (RoomDisplayScope.of(context).bubble -
+                                            (mobile ? 1 : 0))
+                                        .clamp(14, 22)
+                                        .toDouble(),
                                 height: 1.8,
-                                color: user ? p.accent : p.ink,
+                                color: user
+                                    ? (p.dark
+                                          ? const Color(0xffefffff)
+                                          : const Color(0xff103d43))
+                                    : p.ink,
                               ),
                             ),
                     ),
@@ -925,7 +946,7 @@ class _RoomReplyControlsState extends State<_RoomReplyControls> {
       minimumSize: Size(32, widget.mobile ? 36 : 26),
       padding: const EdgeInsets.all(4),
     );
-    final color = widget.mobile ? Colors.white : p.muted;
+    final color = p.muted;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

@@ -1,61 +1,90 @@
-import 'package:flutter/foundation.dart';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:flutter/widgets.dart';
 
 import 'storage.dart';
 
-/// The website starts in light mode and remembers an explicit theme choice.
-/// Theme is a device preference, shared across accounts and website endpoints.
+/// The site remembers one appearance choice per device. System is a mode, not
+/// the current brightness. An explicit light/dark choice survives OS changes.
 class AppThemeController extends ChangeNotifier {
-  AppThemeController(this.storage);
+  AppThemeController(this.storage, {Brightness? brightness})
+    : _systemDark =
+          (brightness ?? PlatformDispatcher.instance.platformBrightness) ==
+          Brightness.dark;
 
   static const storageKey = 'app-theme';
   final RoomStorage storage;
-  bool _dark = false, _disposed = false;
-  int _changes = 0;
+  bool _systemDark, _disposed = false, _saved = true;
+  String _mode = 'system';
+  int _changes = 0, _readVersion = 0, _pending = 0;
   Future<void>? _restoreFuture;
-  Future<void> _pendingSave = Future<void>.value();
+  Future<void> _pendingSave = Future.value();
+  bool get dark => _mode == 'system' ? _systemDark : _mode == 'dark';
+  String get mode => _mode;
+  bool get saved => _saved;
+  String _normalize(String value) =>
+      value == 'dark' || value == 'light' ? value : 'system';
 
-  bool get dark => _dark;
+  void updateBrightness(Brightness brightness) {
+    if (_disposed) return;
+    final before = dark;
+    _systemDark = brightness == Brightness.dark;
+    if (dark != before) notifyListeners();
+  }
 
-  /// An in-flight read cannot replace a user's more recent choice.
-  Future<void> restore() => _restoreFuture ??= _restore();
+  Future<void> restore() => _restoreFuture ??= _read(initial: true);
 
-  Future<void> _restore() async {
-    if (_disposed || _changes != 0) return;
-    var saved = '';
+  Future<void> resume(Brightness brightness) async {
+    updateBrightness(brightness);
+    if (_disposed || _pending != 0 || !_saved) return;
+    await _read();
+  }
+
+  Future<void> _read({bool initial = false}) async {
+    if (_disposed || (initial && _changes != 0)) return;
+    final revision = _changes, read = ++_readVersion;
+    String value;
     try {
-      saved = await storage.draft(storageKey);
+      value = await storage.draft(storageKey);
     } catch (_) {
-      // Missing or inaccessible preferences retain the website's light default.
+      return;
     }
-    if (_disposed || _changes != 0) return;
-    final next = saved == 'dark';
-    if (_dark != next) {
-      _dark = next;
+    if (_disposed || _changes != revision || _readVersion != read) return;
+    final next = _normalize(value);
+    if (next != _mode) {
+      _mode = next;
       notifyListeners();
     }
   }
 
-  Future<bool> toggle() => setDark(!_dark);
-
-  /// Changes the visible theme immediately. Writes run in selection order so
-  /// quick toggles cannot restore an older preference after the latest one.
-  /// A failed write leaves the visible choice intact and returns false.
-  Future<bool> setDark(bool value) {
-    if (_disposed) return Future<bool>.value(false);
-    _changes++;
-    final changed = _dark != value;
-    _dark = value;
-    final saved = _pendingSave.then((_) async {
+  Future<bool> toggle() => setDark(!dark);
+  Future<bool> setDark(bool value) => select(value ? 'dark' : 'light');
+  Future<bool> select(String requested) {
+    if (_disposed) return Future.value(false);
+    final value = _normalize(requested);
+    final revision = ++_changes;
+    final changed = _mode != value || !_saved;
+    _mode = value;
+    _saved = true;
+    _pending++;
+    // Enqueue before notifying. A listener may immediately choose a new mode.
+    final result = _pendingSave.then((_) async {
+      var success = true;
       try {
-        await storage.saveDraft(storageKey, value ? 'dark' : 'light');
-        return true;
+        await storage.saveDraft(storageKey, value);
       } catch (_) {
-        return false;
+        success = false;
       }
+      _pending--;
+      if (!_disposed && _changes == revision && _saved != success) {
+        _saved = success;
+        notifyListeners();
+      }
+      return success;
     });
-    _pendingSave = saved.then((_) {});
+    _pendingSave = result.then((_) {});
     if (changed) notifyListeners();
-    return saved;
+    return result;
   }
 
   @override
@@ -63,4 +92,14 @@ class AppThemeController extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
+}
+
+class AppThemeScope extends InheritedNotifier<AppThemeController> {
+  const AppThemeScope({
+    super.key,
+    required AppThemeController controller,
+    required super.child,
+  }) : super(notifier: controller);
+  static AppThemeController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppThemeScope>()?.notifier;
 }

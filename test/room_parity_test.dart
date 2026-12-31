@@ -247,10 +247,19 @@ void main() {
     site.offline = true;
     await expectLater(c.finishDiary(), throwsA(isA<ApiFailure>()));
     expect(c.recording, isNotEmpty);
+    expect(
+      c.pendingDiary,
+      isNull,
+      reason: 'Never generate from just the local tail when signed in',
+    );
+    expect(generations, 0);
+    site.offline = false;
+    site.failDiarySync = true;
+    await expectLater(c.finishDiary(), throwsA(isA<ApiFailure>()));
     expect(c.pendingDiary, isNotNull);
     expect(c.workspace.archive.entries.length, 1);
     final id = c.pendingDiary!['diaryId'];
-    site.offline = false;
+    site.failDiarySync = false;
     await c.finishDiary();
     expect(c.recording, isEmpty);
     expect(c.turns, isEmpty);
@@ -338,6 +347,10 @@ void main() {
 }
 
 class ArchiveSite extends FakeSite implements SiteDataService {
+  bool failDiarySync = false, loseFinish = false;
+  int finishes = 0;
+  String snapshotHash = '0' * 64;
+  final diaryRequests = <String>[];
   final diaries = <String, Map<String, dynamic>>{};
   final tombstones = <String>{};
   final imageIds = <String>[];
@@ -362,6 +375,58 @@ class ArchiveSite extends FakeSite implements SiteDataService {
       };
     }
     if (offline) throw const ApiFailure('offline');
+    if (path.startsWith('/api/room/chat/diary') ||
+        path == '/api/room/chat/finish') {
+      diaryRequests.add('$method $path');
+      final uri = Uri.parse(path);
+      final rows = [
+        for (final item in data.values) ...[
+          {'id': '${item.id}-u', 'role': 'user', 'content': item.user},
+          {
+            'id': '${item.id}-a',
+            'role': 'assistant',
+            'content': item.assistant,
+          },
+        ],
+      ];
+      final last = method == 'POST'
+          ? body!['snapshot']['lastId']
+          : uri.queryParameters['lastId'];
+      final digest = method == 'POST'
+          ? body!['snapshot']['digest']
+          : uri.queryParameters['digest'];
+      final index = last == null
+          ? rows.length - 1
+          : rows.indexWhere((row) => row['id'] == last);
+      if (last != null && (index < 0 || digest != snapshotHash)) {
+        throw const ApiFailure('对话已在其他设备修改', status: 409);
+      }
+      if (method == 'POST') {
+        if (last == null) throw const ApiFailure('缺少快照');
+        finishes++;
+        for (final key in data.keys.take((index + 1) ~/ 2).toList()) {
+          data.remove(key);
+        }
+        if (loseFinish) throw const ApiFailure('会话结束回执已丢失');
+        return {
+          'data': {
+            'deletedCount': index + 1,
+            'remainingCount': data.length * 2,
+          },
+        };
+      }
+      return {
+        'data': {
+          'userId': userId,
+          'messages': uri.queryParameters['cursor'] == null ? rows : [],
+          'total': index + 1,
+          'nextCursor': null,
+          'snapshot': index < 0
+              ? null
+              : {'lastId': rows[index]['id'], 'digest': snapshotHash},
+        },
+      };
+    }
     if (path == '/api/room/chat' && method == 'DELETE') {
       data.clear();
       return {'data': {}};
@@ -381,6 +446,7 @@ class ArchiveSite extends FakeSite implements SiteDataService {
       };
     }
     if (path == '/api/room/diary/sync') {
+      if (failDiarySync) throw const ApiFailure('archive unavailable');
       for (final id in body!['deletedIds'] as List) {
         diaries.remove(id);
         tombstones.add('$id');

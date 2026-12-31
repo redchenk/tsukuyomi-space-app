@@ -46,6 +46,49 @@ Future<RoomController> mount(
 
 void main() {
   testWidgets(
+    'wallet links move through the page without starting a checkout',
+    (tester) async {
+      final site = PaymentFixtureSite();
+      final opened = <Uri>[];
+      await mount(
+        tester,
+        site,
+        launcher: AlipayCheckoutLauncher(
+          open: (uri) async {
+            opened.add(uri);
+            return true;
+          },
+        ),
+      );
+      final before = List.of(site.calls);
+      for (final entry in const {
+        'wallet-topup': '充值与服务',
+        'payment-link-orders': '我的订单',
+        'payment-link-models': '站内直供',
+        'payment-link-usage': '用量账单',
+        'payment-link-topup': '充值与服务',
+      }.entries) {
+        final link = find.byKey(ValueKey(entry.key));
+        await tester.ensureVisible(link);
+        await tester.pumpAndSettle();
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        final title = find.text(entry.value).last;
+        expect(
+          tester.getTopLeft(title).dy,
+          inInclusiveRange(0, 700),
+          reason: entry.key,
+        );
+      }
+      expect(site.calls, before);
+      expect(site.order, isNull);
+      expect(opened, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'operator settings use current account, precise rates, and never echo or overwrite a saved key',
     (tester) async {
       final site = PaymentFixtureSite()..operator = true;
@@ -76,9 +119,17 @@ void main() {
       (tester) async {
         final site = PaymentFixtureSite();
         await mount(tester, site, width: width);
-        expect(find.text('网站统一余额'), findsOneWidget);
+        expect(find.text('网站可用余额'), findsOneWidget);
+        final mask = find.byKey(const Key('wallet-visibility'));
+        await tester.ensureVisible(mask);
+        await tester.tap(mask);
+        await tester.pumpAndSettle();
+        expect(find.text('••••••'), findsNWidgets(3));
+        await tester.tap(mask);
+        await tester.pumpAndSettle();
+        expect(find.text('••••••'), findsNothing);
         expect(find.text('deepseek-chat'), findsOneWidget);
-        expect(find.text('我的订单'), findsOneWidget);
+        expect(find.text('我的订单'), findsNWidgets(2));
         expect(tester.takeException(), isNull);
         expect(site.calls, contains('GET official/api/dashboard'));
         await tester.pumpWidget(const SizedBox());
@@ -91,7 +142,7 @@ void main() {
     final site = PaymentFixtureSite()..pluginOffline = true;
     await mount(tester, site);
     expect(find.text('¥1.00'), findsWidgets);
-    expect(find.text('我的订单'), findsOneWidget);
+    expect(find.text('我的订单'), findsNWidgets(2));
     expect(find.text('直供服务离线'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -138,7 +189,11 @@ void main() {
       );
       expect(site.order!['status'], 'paid');
       expect(site.walletCredited, true);
-      expect(find.text('¥2.00'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('wallet-available'))).data,
+        '¥2.00',
+      );
+      expect(find.text('¥2.00'), findsNWidgets(2));
       expect(site.keys.length, 1); // Resume and polling never create an order.
       await tester.pumpWidget(const SizedBox());
     },
@@ -196,7 +251,11 @@ void main() {
     await tester.pumpAndSettle();
     pending.complete(alice);
     await tester.pumpAndSettle();
-    expect(find.text('¥2.00'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('wallet-available'))).data,
+      '¥2.00',
+    );
+    expect(find.text('¥2.00'), findsNWidgets(2));
     expect(find.text('¥1.00'), findsOneWidget); // Public product price only.
     expect(find.text('登录账号已变化，请刷新支付中心后重试'), findsNothing);
     expect(tester.takeException(), isNull);

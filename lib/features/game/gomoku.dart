@@ -44,8 +44,10 @@ class Gomoku {
     return true;
   }
 
-  void undo() {
-    final index = moves.lastIndexWhere((move) => board[move] == human);
+  void undo({bool local = false}) {
+    final index = local
+        ? moves.length - 1
+        : moves.lastIndexWhere((move) => board[move] == human);
     if (index < 0) return;
     final keep = moves.take(index).toList();
     board.fillRange(0, 225, 0);
@@ -196,10 +198,18 @@ class Gomoku {
   Map<String, dynamic> context({int? hint}) => {
     'size': 15,
     'rules': 'freestyle-five-or-more',
+    'coordinates': 'A–O left to right; 15–1 top to bottom',
     'human': human == 1 ? 'black' : 'white',
+    'yachiyo': human == 1 ? 'white' : 'black',
+    'moveCount': moves.length,
     'black': moves.where((i) => board[i] == 1).map(coordinate).toList(),
     'white': moves.where((i) => board[i] == 2).map(coordinate).toList(),
-    'lastMove': moves.isEmpty ? null : coordinate(moves.last),
+    'lastMove': moves.isEmpty
+        ? null
+        : {
+            'point': coordinate(moves.last),
+            'color': board[moves.last] == 1 ? 'black' : 'white',
+          },
     'next': winner != 0 || draw
         ? null
         : turn == human
@@ -213,6 +223,8 @@ class Gomoku {
         ? 'draw'
         : 'playing',
     'winningLine': line.map(coordinate).toList(),
-    'hint': hint == null ? null : coordinate(hint),
+    'hint': hint == null || hint < 0 || hint >= 225 || board[hint] != 0
+        ? null
+        : coordinate(hint),
   };
 }

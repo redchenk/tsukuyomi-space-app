@@ -1019,5 +1019,274 @@
     "date": "2026-10-01",
     "articleId": 3,
     "sourceCommit": "5c4346e20f5dbb9710707096f1cb73ea4c64b691"
+  },
+  "/api/user/article-reactions": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": [
+        {
+          "id": 1,
+          "liked": false,
+          "bookmarked": false,
+          "like_count": 0
+        },
+        {
+          "id": 2,
+          "liked": false,
+          "bookmarked": false,
+          "like_count": 0
+        },
+        {
+          "id": 3,
+          "liked": false,
+          "bookmarked": false,
+          "like_count": 0
+        }
+      ]
+    }
+  },
+  "/api/user/library": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "items": [],
+        "totals": {
+          "saved": 0,
+          "liked": 0,
+          "works": 16
+        },
+        "page": 1,
+        "pages": 1,
+        "tab": "saved"
+      }
+    }
+  },
+  "/api/content-analysis/status": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "enabled": false,
+        "online": false,
+        "paused": false
+      }
+    }
+  },
+  "/api/content-analysis/topics/gallery": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": []
+    }
+  },
+  "/api/articles/discovery/session": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {}
+    }
+  },
+  "/api/content-analysis/topics/plaza": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": []
+    }
+  },
+  "/api/auth/terminal-session": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "scope": "moderation",
+        "role": "super_admin",
+        "id": "upload-super-admin",
+        "username": "upload-super-admin"
+      }
+    }
+  },
+  "/api/drift": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "items": [],
+        "page": 1,
+        "totalPages": 1,
+        "total": 0
+      }
+    }
+  },
+  "/api/app/releases": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "releases": [
+          {
+            "tag_name": "v0.6.41-beta.1",
+            "html_url": "https://github.com/redchenk/tsukuyomi-space-app/releases/tag/v0.6.41-beta.1",
+            "published_at": "2026-12-10T05:58:39Z",
+            "prerelease": true,
+            "draft": false,
+            "assets": [
+              {
+                "name": "tsukuyomi-space-0.6.41-windows-x64-setup.exe",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-windows-x64-setup.exe",
+                "size": 270540056,
+                "state": "uploaded",
+                "digest": "sha256:bf975500a8f0b017cbec20fdb781e658934104581939163347ccf938de646386"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-windows-x64.zip",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-windows-x64.zip",
+                "size": 366163783,
+                "state": "uploaded",
+                "digest": "sha256:2414ec1d6300f01806ad0844f992b19ab62913e8cec4acdf94df825aa6b32da2"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-macos-universal.dmg",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-macos-universal.dmg",
+                "size": 553140284,
+                "state": "uploaded",
+                "digest": "sha256:60922090267db76d392e2d8d9f6c2d5c25f5e575ae32ae1fde6a91e4bbef4a47"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-android-arm64-v8a.apk",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-android-arm64-v8a.apk",
+                "size": 158993124,
+                "state": "uploaded",
+                "digest": "sha256:7f72fb8e4210d666f7be317c6056143dca5930aa821272014621143f22bfd9c0"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-android-x86_64.apk",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-android-x86_64.apk",
+                "size": 164250632,
+                "state": "uploaded",
+                "digest": "sha256:4910bab40819aac88aeaf1a083caac9878c3eccc1843b418f53abaedaf2c0164"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-linux-x64.deb",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-linux-x64.deb",
+                "size": 263434652,
+                "state": "uploaded",
+                "digest": "sha256:1e07f90b086cd67f688ef88ed6c52204db738eb36a48c914dc464e6b692026e4"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-linux-x64.tar.gz",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-linux-x64.tar.gz",
+                "size": 322006116,
+                "state": "uploaded",
+                "digest": "sha256:d3fb658bca117abc1f9144a49b3ef3f667d1e73d0e09d9d309655352883792cb"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-ios-arm64-unsigned.ipa",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-ios-arm64-unsigned.ipa",
+                "size": 129633562,
+                "state": "uploaded",
+                "digest": "sha256:80744ef767889b615a84176f6eb4c58b798887b8de320377cc6b17c144d50ce6"
+              },
+              {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/SHA256SUMS.txt",
+                "size": 1031,
+                "state": "uploaded",
+                "digest": "sha256:865fd09a4e30a4a4236e75773dde5de9ac320c5415fa563a1e7bf27f77999d28"
+              },
+              {
+                "name": "THIRD_PARTY_NOTICES.md",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/THIRD_PARTY_NOTICES.md",
+                "size": 8682,
+                "state": "uploaded",
+                "digest": "sha256:100384b8d9ae714acfb5fa9f21f8a43bbd60caa517857045cca1ee4679271335"
+              },
+              {
+                "name": "INSTALL.md",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/INSTALL.md",
+                "size": 18982,
+                "state": "uploaded",
+                "digest": "sha256:b7282a86406d60867e29d45566c0957819e37ada0379c9b2fd59af5c6bbf2003"
+              },
+              {
+                "name": "tsukuyomi-space-0.6.41-48-ohos-arm64-unsigned.hap",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/tsukuyomi-space-0.6.41-48-ohos-arm64-unsigned.hap",
+                "size": 150738356,
+                "state": "uploaded",
+                "digest": "sha256:2a00039b204fd3e2169ce2b0c992c03e70621209d268d0fefc10b8ac21767a01"
+              },
+              {
+                "name": "OHOS-INSTALL.md",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/OHOS-INSTALL.md",
+                "size": 1845,
+                "state": "uploaded",
+                "digest": "sha256:37fa66bd92ecc59dd35af3e31a943d4ad92266fd48ee6f7170b8c914c5d88235"
+              },
+              {
+                "name": "OHOS-SHA256SUMS.txt",
+                "browser_download_url": "https://downloads.yachiyo.hk/releases/v0.6.41-beta.1/OHOS-SHA256SUMS.txt",
+                "size": 379,
+                "state": "uploaded",
+                "digest": "sha256:4b224500f45a5a499eca7df7663d07b717dfc8bff24e0c1fdbf7e24b3b449320"
+              }
+            ]
+          }
+        ],
+        "source": "verified",
+        "stale": false,
+        "checkedAt": null
+      }
+    }
+  },
+  "/api/play-testing": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": {
+        "registrationOpen": true,
+        "joinUrl": "",
+        "consentVersion": "2026-10-23"
+      }
+    }
+  },
+  "/api/article-categories/changes": {
+    "status": 200,
+    "result": {
+      "success": true,
+      "data": [
+        {
+          "id": 1,
+          "name": "公告",
+          "protected": 0
+        },
+        {
+          "id": 2,
+          "name": "传说",
+          "protected": 0
+        },
+        {
+          "id": 3,
+          "name": "技术",
+          "protected": 0
+        },
+        {
+          "id": 4,
+          "name": "二创",
+          "protected": 0
+        },
+        {
+          "id": 5,
+          "name": "其他",
+          "protected": 1
+        },
+        {
+          "id": 6,
+          "name": "任务",
+          "protected": 0
+        }
+      ],
+      "revision": "2"
+    }
   }
 }
