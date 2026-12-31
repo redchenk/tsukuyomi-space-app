@@ -173,6 +173,76 @@ void main() {
     return c;
   }
 
+  testWidgets(
+    'a first-time guest can save layout before choosing a chat model',
+    (tester) async {
+      final storage = MemoryStorage()..value = const RoomSettings();
+      final c = RoomController(
+        storage: storage,
+        chat: FakeChat(),
+        site: FakeSite(),
+        voice: SilentVoice(),
+      );
+      await c.initialize();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RoomSettingsPage(controller: c, initialSection: 'model'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final slider = find.byKey(const ValueKey('model-slider-modelScale'));
+      await tester.ensureVisible(slider);
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      expect(find.text('请填写聊天模型'), findsNothing);
+      expect(storage.value.number('modelScale'), 110);
+      expect(storage.value.demo, isFalse);
+      expect(storage.value.model, isEmpty);
+      expect(storage.value.llmUrl, const RoomSettings().llmUrl);
+      expect(storage.value.apiKey, isEmpty);
+    },
+  );
+
+  testWidgets('clearing a configured chat model still blocks saving', (
+    tester,
+  ) async {
+    final storage = MemoryStorage()
+      ..value = const RoomSettings(model: 'local-chat');
+    await openModelSettings(tester, storage);
+    final model = find.byKey(const Key('setting-model'));
+    await tester.ensureVisible(model);
+    await tester.enterText(model, '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存修改'));
+    await tester.pumpAndSettle();
+    expect(find.text('请填写聊天模型'), findsOneWidget);
+    expect(storage.value.model, 'local-chat');
+  });
+
+  testWidgets('changing the chat endpoint still requires a model', (
+    tester,
+  ) async {
+    final storage = MemoryStorage()..value = const RoomSettings();
+    await openModelSettings(tester, storage);
+    await tester.ensureVisible(find.text('高级连接设置'));
+    await tester.tap(find.text('高级连接设置'));
+    await tester.pumpAndSettle();
+    final endpoint = find.byKey(const Key('setting-llmUrl'));
+    await tester.ensureVisible(endpoint);
+    await tester.enterText(
+      endpoint,
+      'https://model.example/v1/chat/completions',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存修改'));
+    await tester.pumpAndSettle();
+    expect(find.text('请填写聊天模型'), findsOneWidget);
+    expect(storage.value.llmUrl, const RoomSettings().llmUrl);
+  });
+
   testWidgets('Anthropic workspace ID shows only for Claude and is saved', (
     tester,
   ) async {

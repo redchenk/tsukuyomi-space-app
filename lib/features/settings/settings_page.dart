@@ -115,7 +115,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
     final oldOptions = jsonMap(saved['options']);
     final newOptions = jsonMap(current['options']);
     final keys = switch (id) {
-      'llm' => ['llmUrl', 'model', 'apiKey', 'demo'],
+      'llm' => ['siteUrl', 'llmUrl', 'model', 'apiKey', 'demo'],
       'tts' => ['ttsUrl', 'ttsKey', 'ttsModel', 'voice', 'ttsFormat', 'speak'],
       'mcp' => ['mcpKey'],
       _ => <String>[],
@@ -128,7 +128,8 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
         'llm',
         'systemPrompt',
         'vision',
-        'model',
+        'runtimeConfig',
+        'deepseekApps',
         'aliyun',
         'anthropic',
       ],
@@ -456,7 +457,12 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
       endpointUri(s.siteUrl);
       if (!s.demo) {
         roomChatEndpoint(s.llmUrl);
-        if (s.model.isEmpty) throw const ApiFailure('请填写聊天模型');
+        // A fresh room has no model. Layout and other independent settings
+        // can be saved without completing chat setup.
+        if (s.model.isEmpty &&
+            (guided || s.usesOfficialApi || _sectionDirty('llm'))) {
+          throw const ApiFailure('请填写聊天模型');
+        }
       }
       if (s.option('ttsProvider') == 'official') {
         if (s.speak &&
