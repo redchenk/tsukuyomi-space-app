@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import 'distribution.dart';
 import 'models.dart';
 import 'fish_audio.dart';
 import 'site_client.dart';
@@ -388,7 +389,10 @@ class OfficialTtsClient {
       throw const ApiFailure('登录已过期，请重新登录后使用官方语音', status: 401);
     }
     if (response.statusCode == 402) {
-      throw const ApiFailure('余额不足，请前往支付中心充值，未扣费', status: 402);
+      throw const ApiFailure(
+        isGooglePlayBuild ? '余额不足，本次语音未扣费。' : '余额不足，请前往支付中心充值，未扣费',
+        status: 402,
+      );
     }
     if (response.statusCode >= 300 && response.statusCode < 400) {
       throw const ApiFailure('官方语音不允许跳转到其他地址');

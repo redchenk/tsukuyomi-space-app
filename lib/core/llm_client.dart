@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'distribution.dart';
 import 'models.dart';
 import 'model_runtime.dart';
 import 'model_protocol.dart';
@@ -583,7 +584,7 @@ ApiFailure _officialFailure(int status, List<int> bytes) {
   }
   return ApiFailure(switch (status) {
     401 => '登录已失效，请重新登录后使用站内直供',
-    402 => '网站余额不足，请前往支付中心充值后重试',
+    402 => isGooglePlayBuild ? '余额不足，请查看用量或切换模型。' : '网站余额不足，请前往支付中心充值后重试',
     400 || 422 =>
       '站内直供拒绝了聊天请求（HTTP $status${code == null ? '' : ' · $code'}）：'
           '${message ?? '请在房间设置中重新选择站内模型并保存。'}',

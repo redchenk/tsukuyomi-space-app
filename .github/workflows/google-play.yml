@@ -60,6 +60,8 @@ jobs:
         run: python -m unittest discover -s tool/release -p test_play_optimization.py -v
       - name: Check payment, QQ, updater and application UI regressions
         run: flutter test --no-pub --concurrency=1 test/official_payments_test.dart test/payments_page_test.dart test/qq_native_auth_test.dart test/qq_browser_handoff_test.dart test/app_update_test.dart test/app_update_transport_test.dart test/app_update_ui_test.dart test/privacy_page_test.dart test/site_routes_test.dart test/native_auth_test.dart test/user_center_account_test.dart
+      - name: Verify Play wallet and block external checkout
+        run: flutter test --no-pub --dart-define=TSUKUYOMI_GOOGLE_PLAY=true test/play_wallet_test.dart
       - name: Prepare pinned bundletool for testing the actual AAB
         run: |
           curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"

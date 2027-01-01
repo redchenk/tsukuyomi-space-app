@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/distribution.dart';
 import '../../core/models.dart';
 import '../../core/site_theme.dart';
 import '../../core/official_api.dart';
@@ -157,14 +158,15 @@ class _PaymentsPageState extends State<PaymentsPage>
       return;
     }
     await Future.wait([
-      () async {
-        try {
-          final data = await payments.request('GET', '/catalog');
-          if (mounted && epoch == _epoch) setState(() => _catalog = data);
-        } catch (e) {
-          if (mounted && epoch == _epoch) setState(() => _error = message(e));
-        }
-      }(),
+      if (!isGooglePlayBuild)
+        () async {
+          try {
+            final data = await payments.request('GET', '/catalog');
+            if (mounted && epoch == _epoch) setState(() => _catalog = data);
+          } catch (e) {
+            if (mounted && epoch == _epoch) setState(() => _error = message(e));
+          }
+        }(),
       if (authenticated)
         () async {
           try {
@@ -410,7 +412,7 @@ class _PaymentsPageState extends State<PaymentsPage>
 
   final _scroll = ScrollController();
   static const _destinations = {
-    'topup': '充值',
+    if (!isGooglePlayBuild) 'topup': '充值',
     'orders': '我的订单',
     'models': '直供模型',
     'usage': '用量账单',
@@ -569,33 +571,40 @@ class _PaymentsPageState extends State<PaymentsPage>
           SiteText(
             _wallet['unlimited'] == true
                 ? '超级管理员免扣余额，用量照常记录。'
+                : isGooglePlayBuild
+                ? '可用余额可用于 Room 站内直供。'
                 : '充值到账后，可直接在 Room 使用站内直供。',
             style: const TextStyle(fontSize: 13, height: 1.6),
           ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              key: const Key('wallet-topup'),
-              onPressed: () => _jump('topup'),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: const Color(0x780f1837),
-                foregroundColor: Colors.white,
-                side: const BorderSide(color: Colors.white38),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
+          if (!isGooglePlayBuild) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('wallet-topup'),
+                onPressed: () => _jump('topup'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: const Color(0x780f1837),
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Colors.white38),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                ),
+                iconAlignment: IconAlignment.end,
+                label: const SiteText(
+                  '查看充值选项',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                icon: const SiteIcon(
+                  'chevronRight',
+                  size: 15,
+                  color: Colors.white,
                 ),
               ),
-              iconAlignment: IconAlignment.end,
-              label: const SiteText('查看充值选项', style: TextStyle(fontSize: 13.5)),
-              icon: const SiteIcon(
-                'chevronRight',
-                size: 15,
-                color: Colors.white,
-              ),
             ),
-          ),
+          ],
           const SizedBox(height: 16),
           Wrap(
             spacing: 20,
@@ -661,7 +670,11 @@ class _PaymentsPageState extends State<PaymentsPage>
           if (_loading) const LinearProgressIndicator(),
           if (!authenticated)
             _section('登录后查看支付中心', [
-              const Text('充值、余额和用量均关联到你的月读空间账号。'),
+              const Text(
+                isGooglePlayBuild
+                    ? '登录后可查看余额、历史订单和服务用量。'
+                    : '充值、余额和用量均关联到你的月读空间账号。',
+              ),
               _button('登录月读空间', () => showSiteLogin(context, c)),
             ])
           else ...[
@@ -673,12 +686,14 @@ class _PaymentsPageState extends State<PaymentsPage>
                 SelectableText('${_current!['id']}'),
                 if (_current!['walletCredited'] == true)
                   Text('已充值 ¥${_current!['walletCreditAmount']} 到网站余额。'),
-                if (_current!['status'] == 'pending')
+                if (!isGooglePlayBuild && _current!['status'] == 'pending')
                   const Text('付款后会自动核对结果。返回应用后若未更新，请手动核对。'),
-                if (_current!['channel'] == 'app' &&
+                if (!isGooglePlayBuild &&
+                    _current!['channel'] == 'app' &&
                     _current!['status'] == 'pending')
                   const Text('这是旧版 App 支付订单，请先核对支付结果。确认未付款后，可重新选择商品使用网页收银台。'),
-                if (_current!['channel'] != 'app' &&
+                if (!isGooglePlayBuild &&
+                    _current!['channel'] != 'app' &&
                     _catalog['enabled'] == true &&
                     _current!['status'] == 'pending' &&
                     _current!['expired'] != true)
@@ -688,54 +703,55 @@ class _PaymentsPageState extends State<PaymentsPage>
                   ),
                 if (_current!['status'] != 'paid') _button('核对支付结果', _refresh),
               ]),
-            Padding(
-              key: _sections['topup'],
-              padding: const EdgeInsets.only(bottom: 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _topupHeading(),
-                  if (_catalog['enabled'] != true)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(18),
-                        child: SiteText('在线收款暂未开放，已有订单仍可在下方查看。'),
-                      ),
-                    )
-                  else
-                    for (final product in rows(_catalog['products']))
-                      Card(
+            if (!isGooglePlayBuild)
+              Padding(
+                key: _sections['topup'],
+                padding: const EdgeInsets.only(bottom: 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _topupHeading(),
+                    if (_catalog['enabled'] != true)
+                      const Card(
                         child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                '${product['title']}',
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w600,
+                          padding: EdgeInsets.all(18),
+                          child: SiteText('在线收款暂未开放，已有订单仍可在下方查看。'),
+                        ),
+                      )
+                    else
+                      for (final product in rows(_catalog['products']))
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  '${product['title']}',
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              Text('${product['description'] ?? ''}'),
-                              if (product['walletCredit'] == true)
-                                Text('支付成功后充值 ¥${product['price']} 到网站余额。'),
-                              Text(
-                                '¥${product['price']}',
-                                style: const TextStyle(fontSize: 24),
-                              ),
-                              _button(
-                                '使用支付宝支付',
-                                () => _purchase(product),
-                                enabled: _catalog['enabled'] == true,
-                              ),
-                            ],
+                                Text('${product['description'] ?? ''}'),
+                                if (product['walletCredit'] == true)
+                                  Text('支付成功后充值 ¥${product['price']} 到网站余额。'),
+                                Text(
+                                  '¥${product['price']}',
+                                  style: const TextStyle(fontSize: 24),
+                                ),
+                                _button(
+                                  '使用支付宝支付',
+                                  () => _purchase(product),
+                                  enabled: _catalog['enabled'] == true,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                ],
+                  ],
+                ),
               ),
-            ),
             _section('我的订单', [
               _button('刷新订单与余额', () => _run('history', _history)),
               if (rows(_orders['items']).isEmpty) const Text('暂无订单。'),
@@ -796,7 +812,11 @@ class _PaymentsPageState extends State<PaymentsPage>
                 enabled: !_officialLoading,
               ),
               if (_dashboard.isEmpty && !_officialLoading)
-                const Text('模型用量暂不可用，充值与订单仍可独立使用。'),
+                const Text(
+                  isGooglePlayBuild
+                      ? '模型用量暂不可用，仍可查看余额和订单。'
+                      : '模型用量暂不可用，充值与订单仍可独立使用。',
+                ),
               for (final model in rows(_dashboard['models']))
                 Card(
                   child: Padding(

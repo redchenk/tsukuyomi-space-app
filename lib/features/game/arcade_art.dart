@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../core/distribution.dart';
 import '../../core/site_localization.dart';
 import 'game_copy.dart';
 
@@ -12,6 +13,11 @@ String arcadeCopy(BuildContext context, String key) {
   final value =
       gameTranslations[lang]?[key] ?? gameTranslations['zh']?[key] ?? key;
   return switch (key) {
+    'errors.balance' when isGooglePlayBuild => switch (lang) {
+      'en' => 'Insufficient balance.',
+      'ja' => '残高が不足しています。',
+      _ => '余额不足。',
+    },
     'saved' || 'unsaved' =>
       value
           .replaceAll('浏览器', '设备')

@@ -1,3 +1,4 @@
+import '../../core/distribution.dart';
 import '../../core/site_localization.dart';
 
 import 'dart:async';
@@ -953,7 +954,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
           ),
           OutlinedButton(
             onPressed: busy ? null : () => _go('/payments'),
-            child: const SiteText('余额、充值与订单'),
+            child: const SiteText(isGooglePlayBuild ? '余额、用量与订单' : '余额、充值与订单'),
           ),
         ],
       ),
@@ -982,7 +983,11 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
                   _applyOfficialModel();
                 }),
         ),
-      _hint('按公布的最终 Token 用量结算；余额不足时可到支付中心充值。'),
+      _hint(
+        isGooglePlayBuild
+            ? '按公布的最终 Token 用量结算。'
+            : '按公布的最终 Token 用量结算；余额不足时可到支付中心充值。',
+      ),
       _hint(
         _selectedOfficialModel == null
             ? '刷新直供模型后可查看图片能力。支持图片的模型可在聊天中直接发送图片。'
