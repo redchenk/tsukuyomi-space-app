@@ -107,6 +107,9 @@ jobs:
               manifest = archive.read('base/manifest/AndroidManifest.xml')
               assert b'space.tsukuyomi.tsukuyomi_space_app' in manifest, 'Wrong application ID'
               assert b'android.permission.REQUEST_INSTALL_PACKAGES' not in manifest, 'Play bundle must not request APK installation'
+              assert b'android.permission.ACCESS_COARSE_LOCATION' in manifest, 'Missing approximate weather location'
+              assert b'android.permission.ACCESS_FINE_LOCATION' not in manifest, 'Weather must not use precise location'
+              assert b'android.permission.ACCESS_BACKGROUND_LOCATION' not in manifest, 'No background location'
               assert b'android.permission.FOREGROUND_SERVICE_LOCATION' not in manifest, 'Play bundle must not request unused foreground location access'
               assert b'foregroundServiceType' not in manifest, 'Play bundle must not declare unused foreground service types'
               for abi in ('arm64-v8a', 'x86_64'):
