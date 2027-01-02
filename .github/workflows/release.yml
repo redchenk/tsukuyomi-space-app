@@ -103,7 +103,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: redchenk/tsukuyomi-space
-          ref: d74c773b4c9ff4e27b3f2100d0e1272f6579dc45
+          ref: a4e3ebfd3b2ef93f95245039a8997e95de5c2050
           path: build/site-fixture-source
       - uses: actions/setup-node@v4
         with:

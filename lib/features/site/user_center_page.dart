@@ -3,6 +3,10 @@ import 'account_frame.dart';
 import 'site_icon.dart';
 import '../../core/site_theme.dart';
 import 'two_factor.dart';
+import 'device_login.dart';
+
+import 'package:url_launcher/url_launcher.dart';
+
 import 'google_auth.dart';
 import '../../core/site_localization.dart';
 
@@ -706,10 +710,68 @@ class _UserCenterPageState extends State<UserCenterPage>
       const SizedBox(height: 24),
     ],
   );
+  bool _scanning = false;
+
+  Future<void> _scan() async {
+    if (!loggedIn || _scanning) return;
+    final owner = _accountScope, session = c.site.cookie;
+    setState(() {
+      _scanning = true;
+      _error = _notice = '';
+    });
+    try {
+      final decision = await scanWebLogin(context, c.account!.username, (
+        action,
+        body,
+      ) async {
+        if (!mounted ||
+            !loggedIn ||
+            owner != _accountScope ||
+            session != c.site.cookie) {
+          throw const ApiFailure('账号已切换，请重试');
+        }
+        final result = await _request('POST', '/api/auth/device/$action', body);
+        return mapOf(result['data']);
+      });
+      if (mounted && owner == _accountScope && decision != null) {
+        setState(() => _notice = decision ? '已确认，请在网页上完成登录' : '已拒绝网页登录');
+      }
+    } catch (e) {
+      if (mounted && owner == _accountScope) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _passkeys() async {
+    final link = endpointUri(c.settings.siteUrl)
+        .resolve('/user-center?tab=security');
+    try {
+      if (await launchUrl(link, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) setState(() => _error = '无法打开浏览器，请重试');
+  }
+
   Widget _security() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _sectionHeading('账户安全', Icons.shield_outlined),
+      if (canUseDeviceLogin(c.settings.siteUrl))
+        NativeSiteSection(
+          title: '通行密钥',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SiteText('在系统浏览器登录当前站点即可添加或移除通行密钥。不同站点需要分别添加。'),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _passkeys,
+                icon: const Icon(Icons.fingerprint),
+                label: const SiteText('管理通行密钥'),
+              ),
+            ],
+          ),
+        ),
       TwoFactorSettings(controller: widget.controller),
       Wrap(
         spacing: 12,
@@ -1990,10 +2052,23 @@ class _UserCenterPageState extends State<UserCenterPage>
       navigation: loggedIn ? _navigation() : null,
       actions: !loggedIn
           ? null
-          : OutlinedButton.icon(
-              onPressed: _saving ? null : _logout,
-              icon: const SiteIcon('logOut', size: 16),
-              label: const SiteText('退出登录'),
+          : Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (hasLoginScanner && canUseDeviceLogin(c.settings.siteUrl))
+                  OutlinedButton.icon(
+                    key: const Key('scan-login'),
+                    onPressed: _scanning || _saving ? null : _scan,
+                    icon: const Icon(Icons.qr_code_scanner, size: 18),
+                    label: const SiteText('扫码登录'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _saving || _scanning ? null : _logout,
+                  icon: const SiteIcon('logOut', size: 16),
+                  label: const SiteText('退出登录'),
+                ),
+              ],
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

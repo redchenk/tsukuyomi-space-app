@@ -28,7 +28,7 @@ class PrivacySite extends FakeSite implements SiteDataService {
     if (fail) throw const ApiFailure('服务暂不可用');
     if (method == 'POST') {
       // Require the same policy version the reader actually displays.
-      if (!path.endsWith('/cancel') && body?['policyVersion'] != '2026-11-01') {
+      if (!path.endsWith('/cancel') && body?['policyVersion'] != '2027-01-02') {
         throw const ApiFailure('请阅读当前注销说明并确认申请。');
       }
       writes.add(body ?? {});
@@ -130,7 +130,7 @@ void main() {
       await tester.tap(find.byKey(const Key('deletion-submit')));
       await tester.pumpAndSettle();
       expect(site.writes.single['confirmation'], 'DELETE_ACCOUNT');
-      expect(site.writes.single['policyVersion'], '2026-11-01');
+      expect(site.writes.single['policyVersion'], '2027-01-02');
       expect(find.text('等待站长核验'), findsOneWidget);
       expect(find.byKey(const Key('deletion-submit')), findsNothing);
       expect(tester.takeException(), isNull);

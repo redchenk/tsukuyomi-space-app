@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 
 import 'two_factor.dart';
+import 'device_login.dart';
 import 'edition_widgets.dart';
 import 'edition_data.dart';
 import '../../core/site_theme.dart';
@@ -605,8 +606,10 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
     }
   }
 
-  Future<void> _submit() async {
-    if (_busy || !_form.currentState!.validate() || _link && !_confirmed) {
+  Future<void> _submit({bool passkey = false}) async {
+    if (_busy ||
+        (!passkey && !_form.currentState!.validate()) ||
+        _link && !_confirmed) {
       return;
     }
     if ((_factorStep || _inlineFactor || qq) && _factorOwner != c.scope) {
@@ -683,43 +686,69 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
         if (!mounted || ticket != _generation) return;
         await _finishQQ(grant, mapOf(response['data']));
       } else {
-        final body = switch (_mode) {
-          'register' => {
-            'username': _name.text.trim(),
-            'email': _email.text.trim(),
-            if (_confirmed)
-              'registrationToken': _registrationToken
-            else
-              'emailCode': _code.text.trim(),
-            'password': _password.text,
-          },
-          'reset' => {
-            'email': _email.text.trim(),
-            'emailCode': _code.text.trim(),
-            'newPassword': _password.text,
-            if (_inlineFactor) 'twoFactorCode': _factorCode.text.trim(),
-            'redirect': redirect,
-          },
-          'code' => {
-            'username': _name.text.trim(),
-            'emailCode': _code.text.trim(),
-            'loginMethod': 'code',
-          },
-          _ => {
-            'username': _name.text.trim(),
-            'password': _password.text,
-            'loginMethod': 'password',
-          },
-        };
+        Map<String, dynamic>? proof;
+        if (passkey) {
+          final site = c.settings.siteUrl, owner = c.scope;
+          final client = c.site as SiteClient;
+          proof = await startAppPasskey(context, site, (action, body) async {
+            if (action != 'cancel' &&
+                (!mounted || owner != c.scope || ticket != _generation)) {
+              throw const ApiFailure('账号已切换，请重新登录', status: 410);
+            }
+            final result = await client.request(
+              site,
+              'POST',
+              '/api/auth/device/$action',
+              body,
+            );
+            return mapOf(result['data']);
+          });
+          if (!mounted || ticket != _generation || proof == null) return;
+          if (owner != c.scope || site != c.settings.siteUrl) {
+            throw const ApiFailure('账号已切换，请重新登录');
+          }
+        }
+        final body =
+            proof ??
+            switch (_mode) {
+              'register' => {
+                'username': _name.text.trim(),
+                'email': _email.text.trim(),
+                if (_confirmed)
+                  'registrationToken': _registrationToken
+                else
+                  'emailCode': _code.text.trim(),
+                'password': _password.text,
+              },
+              'reset' => {
+                'email': _email.text.trim(),
+                'emailCode': _code.text.trim(),
+                'newPassword': _password.text,
+                if (_inlineFactor) 'twoFactorCode': _factorCode.text.trim(),
+                'redirect': redirect,
+              },
+              'code' => {
+                'username': _name.text.trim(),
+                'emailCode': _code.text.trim(),
+                'loginMethod': 'code',
+              },
+              _ => {
+                'username': _name.text.trim(),
+                'password': _password.text,
+                'loginMethod': 'password',
+              },
+            };
         await c.login(
           _name.text.trim(),
           _password.text,
           credentials: body,
-          authPath: switch (_mode) {
-            'register' => '/api/auth/register',
-            'reset' => '/api/auth/password/reset',
-            _ => '/api/auth/login',
-          },
+          authPath: passkey
+              ? '/api/auth/device/consume'
+              : switch (_mode) {
+                  'register' => '/api/auth/register',
+                  'reset' => '/api/auth/password/reset',
+                  _ => '/api/auth/login',
+                },
         );
         if (!mounted || ticket != _generation) return;
         await _claimInvite();
@@ -1383,6 +1412,18 @@ class _NativeAuthPageState extends State<NativeAuthPage> {
                       },
               ),
             ),
+            if (login &&
+                c.site is SiteClient &&
+                canUseDeviceLogin(c.settings.siteUrl))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  key: const Key('auth-passkey'),
+                  icon: const Icon(Icons.fingerprint, size: 20),
+                  onPressed: _busy ? null : () => _submit(passkey: true),
+                  label: const SiteText('通行密钥登录'),
+                ),
+              ),
             if (_factorStep)
               TextButton(
                 onPressed: _busy ? null : _cancelStep,

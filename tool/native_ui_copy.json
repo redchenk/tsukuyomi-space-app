@@ -3773,5 +3773,90 @@
     "语音输入正在使用中。",
     "音声入力を使用中です。",
     "Voice input is already in use."
+  ],
+  [
+    "请扫描本人在月读空间登录页打开的二维码",
+    "ご自身で開いた月読空間ログイン画面のQRコードを読み取ってください",
+    "Scan the QR code you opened on the Tsukuyomi Space sign-in page."
+  ],
+  [
+    "无法打开相机，请检查相机权限",
+    "カメラの権限を確認してください",
+    "Cannot open camera. Check camera permissions."
+  ],
+  [
+    "请使用月读空间登录二维码",
+    "月読空間のログイン用QRコードをご利用ください",
+    "Use a Tsukuyomi Space sign-in QR code."
+  ],
+  [
+    "确认网页登录",
+    "ウェブでのログインを承認",
+    "Confirm browser sign-in"
+  ],
+  [
+    "请核对网页上的数字。仅确认自己的设备，切勿为他人或截图授权。",
+    "サイトの番号と照合し、ご自身の端末だけを承認してください。他人の依頼やスクリーンショットは承認しないでください。",
+    "Match these digits with your browser. Only approve your own device. Never approve a screenshot or someone else’s request."
+  ],
+  [
+    "确认登录",
+    "ログインを承認",
+    "Approve sign-in"
+  ],
+  [
+    "通行密钥登录",
+    "パスキーでログイン",
+    "Sign in with a passkey"
+  ],
+  [
+    "在系统浏览器输入上方核对码，验证通行密钥后返回 App。核对码 3 分钟内有效，请勿转发。",
+    "ブラウザに上の確認番号を入力し、パスキーを確認してアプリに戻ってください。番号は3分間有効です。他人に教えないでください。",
+    "Enter the code in your browser, verify your passkey and return to the app. The code expires in three minutes. Never share it."
+  ],
+  [
+    "打开浏览器",
+    "ブラウザを開く",
+    "Open browser"
+  ],
+  [
+    "无法打开浏览器，请重试",
+    "ブラウザを開けません。もう一度お試しください",
+    "Cannot open browser. Try again."
+  ],
+  [
+    "通行密钥",
+    "パスキー",
+    "Passkeys"
+  ],
+  [
+    "管理通行密钥",
+    "パスキーを管理",
+    "Manage passkeys"
+  ],
+  [
+    "在系统浏览器登录当前站点即可添加或移除通行密钥。不同站点需要分别添加。",
+    "ブラウザでこのサイトにログインし、パスキーを追加または削除できます。サイトごとに登録してください。",
+    "Sign in to this site in your browser to add or remove passkeys. Add a separate passkey for each site."
+  ],
+  [
+    "已确认，请在网页上完成登录",
+    "承認しました。ブラウザでログインを完了してください",
+    "Approved. Complete sign-in in your browser."
+  ],
+  [
+    "已拒绝网页登录",
+    "ウェブログインを拒否しました",
+    "Browser sign-in declined"
+  ],
+  [
+    "登录请求已失效，请重新开始",
+    "ログインの有効期限が切れました。やり直してください",
+    "Sign-in expired. Please start again."
+  ],
+  [
+    "登录请求无效",
+    "無効なログイン要求です",
+    "Invalid sign-in request"
   ]
 ]

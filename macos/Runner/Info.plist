@@ -41,6 +41,8 @@
 	<string>仅在你选择使用当前位置时，获取房间所在地的天气与时间。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>点击语音输入后，使用系统语音识别将你说的话写入房间草稿，确认后再发送。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描月读空间网页登录二维码，在本机识别并由你确认登录。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>用于将您主动录制的语音转写到聊天草稿。</string>
 </dict>

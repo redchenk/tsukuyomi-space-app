@@ -457,6 +457,7 @@ class SiteClient
           !musicRequest &&
           !{
             '/api/auth/login',
+            '/api/auth/device/consume',
             '/api/auth/register',
             '/api/auth/password/reset',
             '/api/auth/two-factor/complete',
@@ -500,7 +501,10 @@ class SiteClient
       }
       if (response.statusCode == 428 &&
           json['twoFactorRequired'] == true &&
-          target.path == '/api/auth/login' &&
+          const {
+            '/api/auth/login',
+            '/api/auth/device/consume',
+          }.contains(target.path) &&
           method == 'POST') {
         final matches = RegExp(
           r'(?:^|,\s*)((?:__Host-)?tsukuyomi_step=[a-f0-9]{64})(?:;|,|$)',
